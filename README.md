@@ -1,16 +1,23 @@
 # telegram-discord-bot
 
-Mirrors posts from a list of Telegram channels into Discord channels.
+Mirrors posts from Telegram channels and Bluesky profiles into Discord channels.
 
 - **Telegram:** [TDLib](https://core.telegram.org/tdlib) 1.8.66, Telegram's official client library, via [`tdl`](https://github.com/Bannerets/tdl) + `prebuilt-tdlib`
+- **Bluesky:** [`@atproto/api`](https://github.com/bluesky-social/atproto/tree/main/packages/api), Bluesky's official SDK
 - **Discord:** [discord.js](https://discord.js.org) v14
 - **TypeScript**, ESM, Node 24. State in SQLite via built-in `node:sqlite` — no native modules to compile.
+
+Either source can be used on its own. A Bluesky-only mirror needs no Telegram
+credentials and no login step.
 
 ---
 
 ## Read this first
 
-**This logs in as a real Telegram user account, not a bot.**
+This section is about **Telegram only**. Bluesky mirroring is unauthenticated
+public reads — there is no account, no session file, and nothing to protect.
+
+**Telegram mirroring logs in as a real user account, not a bot.**
 
 A Telegram *bot* can only read channels where it has been added as an administrator, and only a channel admin can add it. Since the point here is mirroring channels you merely follow, a bot token cannot work — and neither can `setWebhook`, which changes only *how* Bot API updates are delivered, not *which* ones you are eligible for. Reading third-party channels requires MTProto with a user account.
 
@@ -22,17 +29,37 @@ Three consequences:
 
 ## What it does
 
+Both sources:
+
 | | |
 |---|---|
-| Text posts | Rendered as an embed, author = channel name, linked to the original post |
+| Text posts | Rendered as an embed, author = channel or account name, linked to the original post |
 | Long posts | Split across multiple embeds at paragraph boundaries, nothing truncated |
-| Photos, video, documents, audio, voice, stickers | Downloaded from Telegram and re-uploaded to Discord |
-| Albums (media groups) | Reassembled into a single Discord message |
-| Files over the upload limit | Not uploaded; a note plus a `t.me` link is posted instead |
-| Polls | Question and options rendered as text |
-| Other content types | Posted as a short stub with a permalink, never silently dropped |
+| Media | Downloaded from the source and re-uploaded to Discord, so it survives upstream deletion |
+| Files over the upload limit | Not uploaded; a note plus a link to the original is posted instead |
+| Unknown content types | Posted as a short stub with a permalink, never silently dropped |
+| Accent colour | Telegram blue or Bluesky blue, so mixed channels are easy to read |
 
-Deliberately **not** included: edit mirroring, delete mirroring, and backfill of messages posted while the bot was offline. See [Extending](#extending).
+Telegram only:
+
+| | |
+|---|---|
+| Photos, video, documents, audio, voice, stickers | Re-uploaded |
+| Albums (media groups) | Reassembled into a single Discord message |
+| Polls | Question and options rendered as text |
+
+Bluesky only:
+
+| | |
+|---|---|
+| Images | Up to 4 per post (or up to 20 in a gallery), re-uploaded from the CDN |
+| Shortened links | Expanded back to the full URL — Bluesky stores a truncated URL in the post text and the real one in a facet |
+| Quote posts | Rendered as a blockquote with the quoted author, text and permalink |
+| Link cards | Rendered as a titled link plus the card thumbnail |
+| Video | Thumbnail plus a "watch on Bluesky" link — Bluesky serves video as an HLS playlist, which Discord cannot host |
+| Reposts | Skipped by default; `includeReposts: true` mirrors them with a 🔁 marker and the original author as the embed author |
+
+Deliberately **not** included: edit mirroring, delete mirroring, and backfill of posts made while the bot was offline (beyond the one-time `seedCount` on a profile's first run). See [Extending](#extending).
 
 ---
 
@@ -54,7 +81,12 @@ pnpm install
 
 ### 2. Telegram API credentials
 
+**Skip this if you only want Bluesky.**
+
 Go to <https://my.telegram.org> → **API development tools**, signed in as the dedicated account. Create an app and note the `api_id` and `api_hash`.
+
+Bluesky needs no equivalent: reads go to the public AppView at
+`https://public.api.bsky.app` unauthenticated.
 
 ### 3. Discord bot
 
@@ -68,9 +100,13 @@ Invite it with the `bot` scope and these permissions: **View Channel**, **Send M
 cp .env.example .env
 ```
 
-Fill in `TG_API_ID`, `TG_API_HASH`, and `DISCORD_TOKEN`.
+Fill in `DISCORD_TOKEN`. Add `TG_API_ID` and `TG_API_HASH` only if you are mirroring
+Telegram — startup fails with a pointed message if a Telegram route is configured
+without them, and ignores them entirely if not.
 
 ### 5. Log in to Telegram
+
+**Skip this if you only want Bluesky.**
 
 ```bash
 pnpm run login
@@ -78,9 +114,23 @@ pnpm run login
 
 Enter the phone number, the code Telegram sends, and the 2FA password if the account has one. This writes the session into `TD_DATABASE_DIR` and only needs doing once.
 
-### 6. Find your channel IDs
+### 6. Find your source IDs
 
-`config.json` keys on the **numeric** chat id, not the `@username` — usernames can change, ids cannot. Two ways to get one:
+**Bluesky:**
+
+```bash
+pnpm run resolve-bluesky ingress.com https://bsky.app/profile/bsky.app
+```
+
+Prints the DID, handle, display name and post count, plus a ready-to-paste route
+block. Read-only and unauthenticated, so it works before anything else is set up.
+
+Prefer the **DID** over the handle in `config.json`. Handles are domain names and do
+change; the DID never does, and dedup plus the poll position key on whatever `actor`
+says. A route configured with a handle keeps working, but renaming the account
+resets its position (and re-seeds `seedCount` posts).
+
+**Telegram:** `config.json` keys on the **numeric** chat id, not the `@username` — usernames can change, ids cannot. Two ways to get one:
 
 **If you know the @username or t.me link:**
 
@@ -102,7 +152,7 @@ For a **private** channel (a `t.me/+hash` invite) there is no public username to
 
 Channel ids look like `-1001064978090` — a `-100` prefix on the internal id. Bot and user DMs are plain positive numbers such as `2122119958`. Both are valid in `config.json`.
 
-### 7. Map channels to Discord
+### 7. Map sources to Discord
 
 ```bash
 cp config.example.json config.json
@@ -111,18 +161,46 @@ cp config.example.json config.json
 ```jsonc
 {
   "maxUploadBytes": 10485760,   // 10 MiB (Discord free tier). Boost L2: 52428800. L3: 104857600.
-  "albumWindowMs": 1500,        // how long to wait for the rest of a media group
+  "albumWindowMs": 1500,        // how long to wait for the rest of a Telegram media group
   "routes": [
     {
+      "source": "telegram",
       "label": "Example Channel",
       "telegramChatId": -1001234567890,
       "discordChannelId": "112233445566778899"
+    },
+    {
+      "source": "bluesky",
+      "label": "Ingress",
+      "actor": "ingress.com",     // handle, DID, or a bsky.app profile URL
+      "discordChannelId": "112233445566778899",
+      "filter": "posts_and_author_threads",   // optional, this is the default
+      "includeReposts": false,                // optional, this is the default
+      "seedCount": 3                          // optional, this is the default
     }
   ]
 }
 ```
 
-Routes key on the **numeric** Telegram chat id — usernames can change, ids cannot. Get the Discord channel id with Developer Mode → right-click a channel → **Copy Channel ID**. Several Telegram channels may point at the same Discord channel; each Telegram channel may appear only once.
+`source` may be omitted on a Telegram route — routes written before Bluesky support
+keep working unchanged.
+
+Get the Discord channel id with Developer Mode → right-click a channel → **Copy
+Channel ID**. Several sources may point at the same Discord channel; each source may
+appear only once.
+
+**Bluesky route options:**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `actor` | — | Handle (`ingress.com`), DID, or `https://bsky.app/profile/<actor>` |
+| `filter` | `posts_and_author_threads` | Also accepts `posts_no_replies` (top-level posts only) or `posts_with_replies` (including replies to other people) |
+| `includeReposts` | `false` | Mirror reposts, marked 🔁, with the original author as the embed author |
+| `seedCount` | `3` | Posts to mirror the **first time** a profile is seen, newest-first. `0` starts silent. Everything older is skipped permanently |
+
+`seedCount` applies once per profile, ever. It exists so a new mirror visibly works
+without dumping a whole backlog into a live channel — the position is then recorded
+and only newer posts are mirrored, across restarts and redeploys.
 
 ### 8. Run
 
@@ -275,52 +353,79 @@ echo "$GITHUB_PAT" | docker login ghcr.io -u emansih --password-stdin
 ## How it works
 
 ```
-TDLib update ──► filter ──► normalize ──► dedup claim ──► album buffer ──► per-channel queue ──► Discord
+TDLib update  ─┐
+               ├─► normalize ─► dedup claim ─► album buffer ─► per-channel queue ─► Discord
+Bluesky poll  ─┘
 ```
+
+Both sources produce `MirrorMessage`; everything downstream of that is shared.
 
 | File | Role |
 |---|---|
+| [src/types.ts](src/types.ts) | `MirrorMessage`, `MirrorSource`, `MediaFetcher` — the seam every source implements |
+| [src/media.ts](src/media.ts) | Filename sanitizing and image sniffing, shared by both normalizers |
 | [src/telegram/client.ts](src/telegram/client.ts) | TDLib setup, auth guard, chat priming, update stream |
 | [src/telegram/normalize.ts](src/telegram/normalize.ts) | TDLib message → `MirrorMessage` |
-| [src/telegram/media.ts](src/telegram/media.ts) | Bounded media download, size guard, cleanup |
+| [src/telegram/media.ts](src/telegram/media.ts) | Bounded TDLib download, size guard, cleanup |
+| [src/bluesky/client.ts](src/bluesky/client.ts) | Unauthenticated `AtpAgent`, profile priming, the poll loop and watermark |
+| [src/bluesky/normalize.ts](src/bluesky/normalize.ts) | Feed item → `MirrorMessage`, embed views, link-facet expansion |
+| [src/bluesky/media.ts](src/bluesky/media.ts) | Bounded HTTPS fetch into the staging dir |
 | [src/discord/client.ts](src/discord/client.ts) | Login, channel resolution, permission preflight |
 | [src/discord/publisher.ts](src/discord/publisher.ts) | Embed and attachment rendering within Discord's limits |
-| [src/mirror/albums.ts](src/mirror/albums.ts) | Media-group reassembly |
+| [src/mirror/albums.ts](src/mirror/albums.ts) | Media-group reassembly (Telegram only in practice) |
 | [src/mirror/queue.ts](src/mirror/queue.ts) | Per-channel serial delivery with retry |
 | [src/mirror/router.ts](src/mirror/router.ts) | Routing + the delivery pipeline |
-| [src/types.ts](src/types.ts) | `MirrorMessage`, the seam between the two halves |
+| [src/db.ts](src/db.ts) | `seen_posts` dedup + id map, `source_state` poll watermark |
 
 A few decisions worth knowing:
 
-- **Live-only.** `startedAt` is captured before subscribing and anything older is dropped, because TDLib replays cached messages on connect.
-- **Chat priming is mandatory.** TDLib only emits updates for chats it has loaded, so `loadChats` plus a `getChat` per route runs at startup. Skipping it produces the confusing failure where the client connects cleanly and no message ever arrives.
-- **Dedup is per Telegram message**, claimed before album buffering, so a reconnect that redelivers an album cannot re-post it.
-- **Ordering** is preserved per Discord channel by a serial queue; separate channels still run concurrently.
-- **`getMessageLink`** builds `t.me` permalinks. TDLib message ids are the server id shifted left by 20 bits, so links cannot be built by string concatenation.
+- **Live-only.** Telegram captures `startedAt` before subscribing and drops anything older, because TDLib replays cached messages on connect. Bluesky records a watermark instead — see below.
+- **Priming is mandatory.** TDLib only emits updates for chats it has loaded, so `loadChats` plus a `getChat` per route runs at startup; skipping it produces the confusing failure where the client connects cleanly and no message ever arrives. Bluesky's equivalent resolves each handle to a DID and proves the profile exists.
+- **Bluesky needs a *persisted* watermark, Telegram does not.** TDLib replays a cache, so an in-memory mark suffices. A poller has no replay: without `source_state` on disk, every restart would re-post everything published since the process started. The watermark also outlives the 7-day dedup retention, which is what keeps long downtime safe.
+- **The routing key for Bluesky is the DID**, resolved at startup — never the configured handle, because handles are mutable.
+- **Dedup is per post**, claimed before album buffering, so a Telegram reconnect that redelivers an album cannot re-post it and an overlapping poll cannot re-post a dispatched post.
+- **Ordering** is preserved per Discord channel by a serial queue; separate channels still run concurrently. Bluesky emits oldest-first so Discord order matches posting order.
+- **Permalinks.** `getMessageLink` builds `t.me` links, because TDLib message ids are the server id shifted left by 20 bits and cannot be concatenated. Bluesky links are plain string composition from the AT-URI record key.
+- **Media is always re-uploaded, never hot-linked.** Bluesky hands back CDN URLs that could be embedded directly, which would be less code — but a mirror whose images vanish when the upstream post is deleted is not a mirror.
 
 ---
 
 ## Verifying
 
-Work through this after first run:
+```bash
+pnpm test
+```
+
+112 checks over rendering and album merging, both normalizers, album-collector
+timing, filename sanitizing, the SQLite dedup and legacy migration, and the Bluesky
+poll's cold-start and watermark behaviour. The Bluesky normalizer runs against real
+`getAuthorFeed` responses captured in [test/fixtures](test/fixtures), so every embed
+branch is exercised by real data rather than by shapes invented to match the code.
+No network and no Discord connection.
+
+Then work through this after first run:
 
 | Case | Expected |
 |---|---|
-| Plain text post | Embed, channel name as author, text as description |
+| Plain text post | Embed, source name as author, text as description |
 | Post over 4096 chars | Split across embeds, nothing lost |
 | Single photo + caption | One message, image inline in the embed |
-| Album of 3–5 photos | **One** Discord message, all images, caption once |
-| Document under the limit | Uploaded as an attachment |
-| Document over the limit | No upload; "over the limit" note plus a working `t.me` link |
+| Telegram album of 3–5 photos | **One** Discord message, all images, caption once |
+| Bluesky post with 4 images | **One** Discord message, all four attached |
+| Document over the limit | No upload; "over the limit" note plus a working link |
 | Media with no caption | Embed with no description, no crash |
 | Sticker | Posted as a file (`.tgs` is Lottie JSON and will not render — expected) |
 | Poll | Question and options as readable text |
+| Bluesky quote post | Blockquote naming the quoted author, with its permalink |
+| Bluesky link card | Titled link plus the card thumbnail |
+| Bluesky video | Thumbnail plus a "Watch video on Bluesky" link |
 
 Resilience:
 
-- Restart mid-run → messages sent while down are **not** mirrored (live-only), and nothing is double-posted.
-- Drop the network for a minute → TDLib reconnects on its own, with no duplicates.
-- Point a route at a channel the bot cannot post in → a startup error naming the channel and the missing permission.
+- Restart mid-run → Telegram messages sent while down are **not** mirrored (live-only); Bluesky picks up from its watermark and does not re-post the seed.
+- Restart twice in a row → no duplicates from either source, and no second seeding.
+- Drop the network for a minute → TDLib reconnects on its own; a failed Bluesky poll leaves the watermark alone and retries with backoff.
+- Point a route at a channel the bot cannot post in → that route is skipped with a loud banner naming the channel and the missing permission, and the others keep running.
 
 ---
 
@@ -328,18 +433,24 @@ Resilience:
 
 The pieces left out are all small additions, and the schema already accommodates them:
 
-- **Edit mirroring** — handle `updateMessageEdited`; the `seen` table already stores the Discord message id to edit.
+- **Edit mirroring** — handle `updateMessageEdited`; `seen_posts` already stores the Discord message id to edit.
 - **Delete mirroring** — handle `updateDeleteMessages`, same lookup.
-- **Backfill** — record the last mirrored message id per channel and fetch newer ones at startup before subscribing. Bound it, or a long outage will flood Discord.
-- **Formatting** — `formatText()` in [src/telegram/normalize.ts](src/telegram/normalize.ts) currently returns Telegram's plain text. Entity → Discord-markdown conversion goes there and nowhere else.
+- **Telegram backfill** — record the last mirrored message id per channel and fetch newer ones at startup before subscribing. Bound it, or a long outage will flood Discord. Bluesky already works this way via `source_state`.
+- **Formatting** — `formatText()` in [src/telegram/normalize.ts](src/telegram/normalize.ts) returns Telegram's plain text. Entity → Discord-markdown conversion goes there and nowhere else. The Bluesky side deliberately expands *link* facets only, since those carry a URL the text does not.
+- **Another source** — implement `MirrorSource` and a `MediaFetcher` from [src/types.ts](src/types.ts), add a route variant to `routeSchema`, a `SOURCE_STYLE` entry, and wire it in `main()`. Nothing under `discord/` or `mirror/` should need touching.
 
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
 | `Telegram session is not authorized` | Run `pnpm run login` (or `login:docker` in the container). |
-| Starts cleanly but nothing mirrors | The account has not joined the channel, or the id is wrong. Re-run `pnpm run list-chats`. |
+| `TG_API_ID ... must be set because config.json contains at least one Telegram route` | Add the credentials, or drop the Telegram routes to run Bluesky-only. |
+| Starts cleanly but nothing Telegram mirrors | The account has not joined the channel, or the id is wrong. Re-run `pnpm run list-chats`. |
 | `None of the configured channels could be loaded` | Same as above, for every route. |
+| `None of the ... Bluesky profile(s) could be resolved` | Bad `actor`. Check it with `pnpm run resolve-bluesky <handle>`. |
+| Bluesky route is quiet | Expected — nothing is posted until the account posts again. `seedCount` only ever applies on a profile's first run. Set `LOG_LEVEL=debug` to see each poll. |
+| Bluesky re-seeded after a config edit | The `actor` string changed, which changes the state key. Use the DID so this cannot happen. |
+| Bluesky video posts only a thumbnail | Expected. Bluesky serves video as an HLS playlist, which Discord cannot host; the post carries a watch link. |
 | `missing permission(s)` at startup | Grant the bot View Channel, Send Messages, Embed Links, Attach Files in that channel. |
 | Files never upload | `maxUploadBytes` is above what your server allows. Free tier is 10 MiB. |
 | `tdjson.dll` errors in Docker | Host `node_modules` leaked into the image. Confirm `.dockerignore` lists `node_modules` and rebuild with `--no-cache`. |

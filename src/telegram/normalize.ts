@@ -1,12 +1,11 @@
 import type * as Td from 'tdlib-types';
+import { looksLikeImage, sanitizeFileName } from '../media.js';
 import type { MirrorMedia, MirrorMessage } from '../types.js';
 
 /**
  * Converts a TDLib message into the library-agnostic `MirrorMessage` the Discord
  * side consumes.
  */
-
-const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
 
 /**
  * Telegram carries formatting as a separate `entities` array alongside the plain
@@ -18,46 +17,6 @@ export function formatText(ft: Td.formattedText | undefined): string {
   return ft?.text ?? '';
 }
 
-const MAX_FILENAME_LENGTH = 100;
-
-/**
- * Produces a filename safe to embed in an `attachment://` URL.
- *
- * The publisher references the first image as `attachment://<name>`, and Discord
- * matches that against the uploaded attachment literally — so a space or a
- * non-ASCII character in a Telegram filename would silently break the inline
- * preview. Restricting to a URL-safe charset avoids the whole class of problem.
- */
-function sanitizeFileName(name: string, fallbackExt: string, messageId: number): string {
-  const cleaned = name
-    .normalize('NFKD')
-    .replace(/[^A-Za-z0-9._-]/g, '_')
-    .replace(/_{2,}/g, '_')
-    .replace(/^[._-]+/, '');
-
-  if (!cleaned || cleaned === '.' || cleaned === '..') return `${messageId}.${fallbackExt}`;
-  if (cleaned.length <= MAX_FILENAME_LENGTH) return cleaned;
-
-  // Truncate the stem rather than the extension, so the file still opens.
-  const dot = cleaned.lastIndexOf('.');
-  if (dot <= 0) return cleaned.slice(0, MAX_FILENAME_LENGTH);
-  const ext = cleaned.slice(dot, dot + 12);
-  return cleaned.slice(0, MAX_FILENAME_LENGTH - ext.length) + ext;
-}
-
-function extensionOf(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
-}
-
-function looksLikeImage(fileName: string, mimeType?: string): boolean {
-  if (mimeType?.startsWith('image/')) {
-    // Discord cannot render SVG inline, and animated stickers are Lottie JSON.
-    return !mimeType.includes('svg');
-  }
-  return IMAGE_EXTENSIONS.has(extensionOf(fileName));
-}
-
 function media(
   kind: MirrorMedia['kind'],
   file: Td.file,
@@ -66,7 +25,7 @@ function media(
 ): MirrorMedia {
   return {
     kind,
-    fileId: file.id,
+    locator: { via: 'tdlib', fileId: file.id },
     // `size` is 0 when TDLib does not know it yet; `expected_size` is the estimate.
     size: file.size || file.expected_size || 0,
     fileName,
@@ -233,9 +192,12 @@ export function normalize(
 ): MirrorMessage {
   const { text, media: attachments, unsupported } = extract(message.content, message.id);
   return {
-    tgChatId: message.chat_id,
-    tgMessageId: message.id,
-    albumId: message.media_album_id,
+    source: 'telegram',
+    sourceId: String(message.chat_id),
+    postId: String(message.id),
+    // TDLib uses the string '0' for "not part of an album"; the seam uses absence.
+    ...(message.media_album_id !== '0' ? { albumId: message.media_album_id } : {}),
+    ordinal: message.id,
     date: message.date,
     sourceTitle,
     text,

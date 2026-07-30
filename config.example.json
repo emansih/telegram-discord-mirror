@@ -3,9 +3,19 @@
   "albumWindowMs": 1500,
   "routes": [
     {
+      "source": "telegram",
       "label": "Example Channel",
       "telegramChatId": -1001234567890,
       "discordChannelId": "112233445566778899"
+    },
+    {
+      "source": "bluesky",
+      "label": "Ingress",
+      "actor": "ingress.com",
+      "discordChannelId": "112233445566778899",
+      "filter": "posts_and_author_threads",
+      "includeReposts": false,
+      "seedCount": 3
     }
   ]
 }

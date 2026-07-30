@@ -1,63 +1,79 @@
-import type { Client as TdlClient } from 'tdl';
 import type { MirrorDb } from '../db.js';
 import type { Destination } from '../discord/client.js';
 import { render } from '../discord/publisher.js';
 import { logger } from '../logger.js';
-import { deleteLocalCopy, downloadMedia, type DownloadedMedia, type SkippedMedia } from '../telegram/media.js';
-import type { MirrorMessage, Route } from '../types.js';
+import type {
+  DownloadedMedia,
+  MediaFetcher,
+  MirrorMessage,
+  Route,
+  SkippedMedia,
+  SourceKind,
+} from '../types.js';
 import type { ChannelQueues } from './queue.js';
 
 export interface RouterOptions {
-  tdl: TdlClient;
   db: MirrorDb;
   queues: ChannelQueues;
   routes: Route[];
   destinations: Map<string, Destination>;
+  /** One fetcher per source — each knows how to resolve its own media locators. */
+  fetchers: Record<SourceKind, MediaFetcher>;
   maxUploadBytes: number;
   downloadTimeoutMs: number;
 }
 
+/** The `#targets` key. Two sources could in principle share a source id string. */
+function targetKey(source: SourceKind, sourceId: string): string {
+  return `${source}:${sourceId}`;
+}
+
 /**
- * Routes a normalized Telegram post to its Discord channel and runs the delivery
- * pipeline: download media, render, send, record, clean up.
+ * Routes a normalized post to its Discord channel and runs the delivery pipeline:
+ * download media, render, send, record, clean up.
  */
 export class Router {
   readonly #opts: RouterOptions;
-  /** Telegram chat id -> Discord channel id. */
-  readonly #targets = new Map<number, string>();
+  /** `source:sourceId` -> Discord channel id. */
+  readonly #targets = new Map<string, string>();
 
   constructor(opts: RouterOptions) {
     this.#opts = opts;
     for (const route of opts.routes) {
-      this.#targets.set(route.telegramChatId, route.discordChannelId);
+      const sourceId =
+        route.source === 'telegram' ? String(route.telegramChatId) : route.actor;
+      this.#targets.set(targetKey(route.source, sourceId), route.discordChannelId);
     }
   }
 
   /**
    * Queues a post for delivery. Returns immediately — the work runs on the target
-   * channel's serial queue so Discord ordering matches Telegram ordering.
+   * channel's serial queue so Discord ordering matches source ordering.
    */
   dispatch(message: MirrorMessage): void {
-    const channelId = this.#targets.get(message.tgChatId);
+    const channelId = this.#targets.get(targetKey(message.source, message.sourceId));
     if (!channelId) return;
 
     const destination = this.#opts.destinations.get(channelId);
     if (!destination) {
-      logger.warn({ channelId, chatId: message.tgChatId }, 'no usable Discord destination; dropping');
+      logger.warn(
+        { channelId, source: message.source, sourceId: message.sourceId },
+        'no usable Discord destination; dropping',
+      );
       return;
     }
 
-    const label = `${message.sourceTitle}#${message.tgMessageId}`;
+    const label = `${message.sourceTitle}#${message.postId}`;
     this.#opts.queues.enqueue(channelId, label, () => this.#deliver(message, destination));
   }
 
   async #deliver(message: MirrorMessage, destination: Destination): Promise<void> {
+    const fetcher = this.#opts.fetchers[message.source];
     const downloaded: DownloadedMedia[] = [];
     const skipped: SkippedMedia[] = [];
 
     for (const item of message.media) {
-      const result = await downloadMedia(
-        this.#opts.tdl,
+      const result = await fetcher.download(
         item,
         this.#opts.maxUploadBytes,
         this.#opts.downloadTimeoutMs,
@@ -84,13 +100,19 @@ export class Router {
       }
 
       if (firstSentId) {
-        this.#opts.db.recordDiscordMessage(message.tgChatId, message.tgMessageId, firstSentId);
+        this.#opts.db.recordDiscordMessage(
+          message.source,
+          message.sourceId,
+          message.postId,
+          firstSentId,
+        );
       }
 
       logger.info(
         {
+          source: message.source,
           channel: message.sourceTitle,
-          tgMessageId: message.tgMessageId,
+          postId: message.postId,
           parts: outgoing.length,
           attached: downloaded.length,
           skipped: skipped.length,
@@ -98,10 +120,10 @@ export class Router {
         'mirrored message',
       );
     } finally {
-      // Reclaim disk whether or not the send succeeded. Done through TDLib so its
-      // own file bookkeeping stays consistent.
+      // Reclaim disk whether or not the send succeeded. Delegated to the source's
+      // fetcher so TDLib's own file bookkeeping stays consistent.
       for (const item of downloaded) {
-        await deleteLocalCopy(this.#opts.tdl, item.fileId);
+        await fetcher.cleanup(item);
       }
     }
   }

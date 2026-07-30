@@ -4,7 +4,7 @@ import type { Client } from 'tdl';
 import type * as Td from 'tdlib-types';
 import { SetupError } from '../errors.js';
 import { logger } from '../logger.js';
-import type { MirrorMessage, Route } from '../types.js';
+import type { MirrorMessage, MirrorSource, TelegramRoute } from '../types.js';
 import { normalize } from './normalize.js';
 
 /** Thrown when the session directory exists but holds no logged-in account. */
@@ -222,18 +222,26 @@ async function withFloodRetry<T>(label: string, fn: () => Promise<T>, attempts =
   }
 }
 
-export class TelegramSource {
+export class TelegramSource implements MirrorSource {
+  readonly kind = 'telegram' as const;
   readonly client: Client;
+  readonly #routes: TelegramRoute[];
   readonly #titles = new Map<number, string>();
   readonly #watched: Set<number>;
   #startedAt = 0;
   #handler?: (message: MirrorMessage) => void;
   #stopped = false;
 
-  constructor(client: Client, routes: Route[]) {
+  constructor(client: Client, routes: TelegramRoute[]) {
     this.client = client;
+    this.#routes = routes;
     this.#watched = new Set(routes.map((r) => r.telegramChatId));
     for (const route of routes) this.#titles.set(route.telegramChatId, route.label);
+  }
+
+  /** `MirrorSource.prime` — see `primeChats`, which is the interesting part. */
+  prime(): Promise<void> {
+    return this.primeChats(this.#routes);
   }
 
   /**
@@ -243,7 +251,7 @@ export class TelegramSource {
    * produces the confusing failure where the client connects fine and reports no
    * errors but no message ever arrives.
    */
-  async primeChats(routes: Route[]): Promise<void> {
+  async primeChats(routes: TelegramRoute[]): Promise<void> {
     try {
       await this.client.invoke({ _: 'loadChats', chat_list: { _: 'chatListMain' }, limit: 500 });
     } catch (err) {
@@ -253,7 +261,7 @@ export class TelegramSource {
       }
     }
 
-    const missing: Route[] = [];
+    const missing: TelegramRoute[] = [];
     for (const route of routes) {
       try {
         const chat = await withFloodRetry('getChat', () =>

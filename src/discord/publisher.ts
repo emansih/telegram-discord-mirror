@@ -1,9 +1,8 @@
 import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
-import type { DownloadedMedia, SkippedMedia } from '../telegram/media.js';
-import type { MirrorMessage } from '../types.js';
+import type { DownloadedMedia, MirrorMessage, SkippedMedia, SourceKind } from '../types.js';
 
 /**
- * Renders a normalized Telegram post into one or more Discord messages.
+ * Renders a normalized post into one or more Discord messages.
  *
  * Discord's hard limits drive most of the logic here:
  *  - 4096 characters per embed description
@@ -18,8 +17,14 @@ const MAX_EMBEDS_PER_MESSAGE = 10;
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 const AUTHOR_NAME_LIMIT = 256;
 
-/** Telegram blue, so mirrored posts are easy to pick out in a busy channel. */
-const ACCENT = 0x2aabee;
+/**
+ * Each source gets its own accent colour, so posts from different upstreams are
+ * easy to tell apart in a busy channel. Both are the platform's own brand blue.
+ */
+const SOURCE_STYLE: Record<SourceKind, { accent: number; name: string }> = {
+  telegram: { accent: 0x2aabee, name: 'Telegram' },
+  bluesky: { accent: 0x1185fe, name: 'Bluesky' },
+};
 
 export interface RenderInput {
   message: MirrorMessage;
@@ -27,6 +32,9 @@ export interface RenderInput {
   skipped: SkippedMedia[];
   maxUploadBytes: number;
 }
+
+/** Exposed so a smoke check can assert the accent/name table stays in sync. */
+export { SOURCE_STYLE };
 
 export interface OutgoingMessage {
   embeds: EmbedBuilder[];
@@ -59,33 +67,35 @@ function chunk(text: string, limit: number): string[] {
 
 function baseEmbed(message: MirrorMessage): EmbedBuilder {
   const embed = new EmbedBuilder()
-    .setColor(ACCENT)
+    .setColor(SOURCE_STYLE[message.source].accent)
+    // `date` is Unix seconds by contract; milliseconds would land in year 57000.
     .setTimestamp(new Date(message.date * 1000));
   // A linked author name turns the channel name into a jump-to-post link.
   embed.setAuthor({
     name: message.sourceTitle.slice(0, AUTHOR_NAME_LIMIT),
     ...(message.link ? { url: message.link } : {}),
+    ...(message.sourceIconUrl ? { iconURL: message.sourceIconUrl } : {}),
   });
   return embed;
 }
 
 /**
- * Builds the Discord messages for one Telegram post. Returns an array because a
- * long post, a large album, or a mix of both can exceed what a single message
- * can carry.
+ * Builds the Discord messages for one post. Returns an array because a long post,
+ * a large album, or a mix of both can exceed what a single message can carry.
  */
 export function render(input: RenderInput): OutgoingMessage[] {
   const { message, downloaded, skipped, maxUploadBytes } = input;
+  const style = SOURCE_STYLE[message.source];
 
   const notes: string[] = [];
   if (message.unsupported) {
-    notes.push(`_(unsupported Telegram content: ${message.unsupported})_`);
+    notes.push(`_(unsupported ${style.name} content: ${message.unsupported})_`);
   }
   for (const item of skipped) {
     notes.push(`📎 _${item.reason}_`);
   }
   if (skipped.length > 0 && message.link) {
-    notes.push(`[View on Telegram](${message.link})`);
+    notes.push(`[View on ${style.name}](${message.link})`);
   }
 
   const body = [message.text, notes.join('\n')].filter(Boolean).join('\n\n');

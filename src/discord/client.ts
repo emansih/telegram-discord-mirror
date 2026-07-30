@@ -6,7 +6,7 @@ import {
 } from 'discord.js';
 import { SetupError } from '../errors.js';
 import { logger } from '../logger.js';
-import type { Route } from '../types.js';
+import type { RouteTarget } from '../types.js';
 
 /** A resolved, permission-checked destination. */
 export interface Destination {
@@ -79,12 +79,12 @@ export async function createDiscordClient(token: string): Promise<Client<true>> 
  */
 export async function resolveDestinations(
   client: Client<true>,
-  routes: Route[],
+  routes: readonly RouteTarget[],
 ): Promise<DestinationResolution> {
   const destinations = new Map<string, Destination>();
   const unusable: UnusableDestination[] = [];
 
-  // Several Telegram channels may share one Discord channel; only check each once.
+  // Several routes may fan into one Discord channel; only check each once.
   const channelIds = [...new Set(routes.map((r) => r.discordChannelId))];
 
   for (const channelId of channelIds) {

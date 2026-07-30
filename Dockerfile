@@ -47,9 +47,12 @@ RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 COPY --from=build /app/dist ./dist
 
 # Session and state live on mounted volumes so they survive container restarts.
-RUN mkdir -p /data/td /data/state && chown -R node:node /data /app
+# The media staging dir deliberately does NOT: files are unlinked as soon as the
+# Discord upload resolves, so it is pure scratch and is swept clean at startup.
+RUN mkdir -p /data/td /data/state /data/media && chown -R node:node /data /app
 ENV TD_DATABASE_DIR=/data/td \
     DB_PATH=/data/state/mirror.db \
+    MEDIA_TMP_DIR=/data/media \
     CONFIG_PATH=/app/config.json
 
 USER node

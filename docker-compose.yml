@@ -16,6 +16,10 @@ services:
       # regardless of what .env says on the dev machine.
       TD_DATABASE_DIR: /data/td
       DB_PATH: /data/state/mirror.db
+      # Scratch space for Bluesky media between download and upload. Intentionally
+      # not a volume — files are deleted right after upload, and the directory is
+      # swept at startup, so nothing here needs to survive a restart.
+      MEDIA_TMP_DIR: /data/media
       CONFIG_PATH: /app/config.json
       NODE_ENV: production
     volumes:

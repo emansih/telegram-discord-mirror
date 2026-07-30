@@ -15,12 +15,16 @@
     "login": "tsx scripts/login.ts",
     "list-chats": "tsx scripts/list-chats.ts",
     "resolve-chat": "tsx scripts/resolve-chat.ts",
+    "resolve-bluesky": "tsx scripts/resolve-bluesky.ts",
     "login:docker": "node dist/scripts/login.js",
     "list-chats:docker": "node --no-warnings=ExperimentalWarning dist/scripts/list-chats.js",
     "resolve-chat:docker": "node --no-warnings=ExperimentalWarning dist/scripts/resolve-chat.js",
-    "typecheck": "tsc --noEmit"
+    "resolve-bluesky:docker": "node --no-warnings=ExperimentalWarning dist/scripts/resolve-bluesky.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --no-warnings=ExperimentalWarning --test \"dist/test/**/*.test.js\""
   },
   "dependencies": {
+    "@atproto/api": "^0.20.34",
     "discord.js": "^14.27.0",
     "dotenv": "^17.2.3",
     "pino": "^10.0.0",

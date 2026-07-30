@@ -1,6 +1,12 @@
 import type { Client } from 'tdl';
 import { logger } from '../logger.js';
-import type { MirrorMedia } from '../types.js';
+import { megabytes } from '../media.js';
+import type {
+  DownloadedMedia,
+  MediaFetcher,
+  MediaResult,
+  MirrorMedia,
+} from '../types.js';
 
 /**
  * Downloading Telegram media to a local path Discord can upload from.
@@ -9,22 +15,17 @@ import type { MirrorMedia } from '../types.js';
  * there and handed to discord.js as a path — no intermediate staging copy.
  */
 
-export interface DownloadedMedia extends MirrorMedia {
-  /** Absolute path to the downloaded file. */
-  path: string;
-}
-
-export interface SkippedMedia extends MirrorMedia {
-  /** Why the file was not uploaded, phrased for display in the embed. */
-  reason: string;
-}
-
-export type MediaResult =
-  | { ok: true; file: DownloadedMedia }
-  | { ok: false; file: SkippedMedia };
-
-function megabytes(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+/**
+ * Reads the TDLib file id off a locator.
+ *
+ * A non-tdlib locator here means a Bluesky message was routed to the Telegram
+ * fetcher, which is a wiring bug rather than bad input — hence a throw.
+ */
+function tdlibFileId(item: MirrorMedia): number {
+  if (item.locator.via !== 'tdlib') {
+    throw new Error(`Telegram fetcher received a '${item.locator.via}' locator`);
+  }
+  return item.locator.fileId;
 }
 
 /**
@@ -42,6 +43,8 @@ export async function downloadMedia(
   maxUploadBytes: number,
   timeoutMs: number,
 ): Promise<MediaResult> {
+  const fileId = tdlibFileId(item);
+
   if (item.size > maxUploadBytes) {
     return {
       ok: false,
@@ -56,7 +59,7 @@ export async function downloadMedia(
   try {
     const download = client.invoke({
       _: 'downloadFile',
-      file_id: item.fileId,
+      file_id: fileId,
       priority: 1,
       offset: 0,
       limit: 0,
@@ -79,7 +82,7 @@ export async function downloadMedia(
     // TDLib only learns the true size once the transfer starts, so a file that
     // reported 0 bytes up front is re-checked here.
     if (file.size > maxUploadBytes) {
-      await deleteLocalCopy(client, item.fileId);
+      await deleteLocalCopy(client, fileId);
       return {
         ok: false,
         file: {
@@ -92,9 +95,9 @@ export async function downloadMedia(
     return { ok: true, file: { ...item, size: file.size, path: file.local.path } };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    logger.warn({ fileId: item.fileId, fileName: item.fileName, err: reason }, 'media download failed');
+    logger.warn({ fileId, fileName: item.fileName, err: reason }, 'media download failed');
     // Stop a timed-out transfer from continuing to consume bandwidth.
-    await cancelDownload(client, item.fileId);
+    await cancelDownload(client, fileId);
     return { ok: false, file: { ...item, reason: `${item.fileName} — could not be downloaded` } };
   } finally {
     if (timer) clearTimeout(timer);
@@ -119,5 +122,22 @@ export async function deleteLocalCopy(client: Client, fileId: number): Promise<v
     await client.invoke({ _: 'deleteFile', file_id: fileId });
   } catch (err) {
     logger.debug({ fileId, err }, 'could not delete local file copy');
+  }
+}
+
+/** Adapts the functions above to the source-agnostic interface the router uses. */
+export class TelegramMediaFetcher implements MediaFetcher {
+  readonly #client: Client;
+
+  constructor(client: Client) {
+    this.#client = client;
+  }
+
+  download(item: MirrorMedia, maxUploadBytes: number, timeoutMs: number): Promise<MediaResult> {
+    return downloadMedia(this.#client, item, maxUploadBytes, timeoutMs);
+  }
+
+  cleanup(item: DownloadedMedia): Promise<void> {
+    return deleteLocalCopy(this.#client, tdlibFileId(item));
   }
 }
