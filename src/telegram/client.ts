@@ -38,12 +38,47 @@ export function configureTdl(): void {
 
 export function createTdlClient(opts: TelegramClientOptions): Client {
   configureTdl();
-  return tdl.createClient({
+  const client = tdl.createClient({
     apiId: opts.apiId,
     apiHash: opts.apiHash,
     databaseDirectory: opts.databaseDirectory,
     filesDirectory: opts.filesDirectory,
   });
+  // Attached immediately: tdl throws on an `error` event with no listener, and
+  // fatal startup failures (a locked session, bad api_id) arrive before anything
+  // else has had a chance to subscribe.
+  client.on('error', (err) => logger.error({ err }, 'TDLib error'));
+  return client;
+}
+
+/**
+ * Turns TDLib's lower-level startup failures into something actionable.
+ *
+ * The session lock is the one people actually hit: TDLib permits a single process
+ * per database directory, so a stray `pnpm run dev` blocks the container (and vice
+ * versa) with a message that reads like corruption rather than contention.
+ */
+function translateStartupError(err: unknown): Error {
+  const message = err instanceof Error ? err.message : String(err);
+
+  if (/can't lock file|already in use/i.test(message)) {
+    return new SetupError(
+      'Another process is already using this Telegram session.\n\n' +
+        'TDLib allows only one process per TD_DATABASE_DIR. Stop the other one — a running\n' +
+        '`pnpm run dev`, a `docker compose` container, or a leftover node process — then retry.\n' +
+        'To run two mirrors at once, give each its own TD_DATABASE_DIR and Telegram account.\n\n' +
+        `TDLib said: ${message}`,
+    );
+  }
+
+  if (/api_id|api_hash|AUTH_KEY|ACCESS_TOKEN/i.test(message)) {
+    return new SetupError(
+      `Telegram rejected the credentials: ${message}\n` +
+        'Check TG_API_ID and TG_API_HASH in .env against https://my.telegram.org.',
+    );
+  }
+
+  return err instanceof Error ? err : new Error(message);
 }
 
 type AuthVerdict = 'ready' | 'needs-login' | 'pending' | 'closed';
@@ -78,6 +113,23 @@ function classifyAuthState(state: Td.AuthorizationState): AuthVerdict {
  * startup failure.
  */
 export async function ensureAuthorized(client: Client, timeoutMs = 60_000): Promise<void> {
+  // A fatal startup problem (locked session, bad credentials) is reported on the
+  // error event rather than by rejecting the pending request, which would otherwise
+  // leave this hanging until the timeout with no explanation. Race the two.
+  let onError: ((err: Error) => void) | undefined;
+  const fatal = new Promise<never>((_, reject) => {
+    onError = (err) => reject(translateStartupError(err));
+    client.on('error', onError);
+  });
+
+  try {
+    await Promise.race([checkAuthorization(client, timeoutMs), fatal]);
+  } finally {
+    if (onError) client.off('error', onError);
+  }
+}
+
+async function checkAuthorization(client: Client, timeoutMs: number): Promise<void> {
   const current = await client.invoke({ _: 'getAuthorizationState' });
   const verdict = classifyAuthState(current);
   if (verdict === 'ready') return;
