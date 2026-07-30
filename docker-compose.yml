@@ -8,25 +8,29 @@ services:
     pull_policy: always
     restart: unless-stopped
     env_file: .env
+    # The image runs as the unprivileged `node` user (uid 1000). The bind-mounted
+    # directories below must be writable by that uid:
+    #   chown -R 1000:1000 td-session mirror-state
     environment:
-      # Overridden here so the paths always point at the mounted volumes,
+      # Overridden here so the paths always point at the mounted directories,
       # regardless of what .env says on the dev machine.
       TD_DATABASE_DIR: /data/td
       DB_PATH: /data/state/mirror.db
       CONFIG_PATH: /app/config.json
       NODE_ENV: production
     volumes:
-      # The Telegram session. Without this volume you re-authorise on every restart.
-      - td-session:/data/td
+      # Bind mounts, not named volumes — note the leading "./". These are real
+      # directories beside this file, so the session can be inspected, backed up and
+      # copied in with ordinary file tools. Dropping the "./" would silently switch
+      # to a Docker-managed volume and ignore these folders entirely.
+      #
+      # The Telegram session. td-session/td.binlog IS the login — treat it as a
+      # credential and never commit it.
+      - ./td-session:/data/td
       # Dedup + message-id map.
-      - mirror-state:/data/state
-      # Routing config, mounted read-only so it can be edited without a rebuild.
-      # config.json is gitignored, so place it on the host next to this file.
+      - ./mirror-state:/data/state
+      # Routing config, read-only so it can be edited without a rebuild.
       - ./config.json:/app/config.json:ro
     # Needed only for the one-off `login:docker` run; harmless otherwise.
     stdin_open: true
     tty: true
-
-volumes:
-  td-session:
-  mirror-state:

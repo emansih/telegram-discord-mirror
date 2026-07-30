@@ -143,7 +143,7 @@ image: ghcr.io/emansih/telegram-discord-mirror:latest
 Two things matter for a Windows-dev → Linux-deploy split:
 
 1. **Dependencies are installed inside the image.** `prebuilt-tdlib` picks a platform-specific binary at install time, so a `node_modules` built on Windows would put `tdjson.dll` inside a Linux container. `.dockerignore` excludes `node_modules` so this cannot happen by accident.
-2. **The session lives on a volume.** `TD_DATABASE_DIR` is mounted as the `td-session` volume; without it you would re-authorise on every restart.
+2. **The session lives on a volume.** `TD_DATABASE_DIR` is bind-mounted from `./td-session`, so the login survives restarts and image updates. Note the leading `./` — without it Docker uses a named volume instead and ignores that folder.
 
 Put `.env` and `config.json` on the host next to `docker-compose.yml` — both are gitignored, so they never ship inside the image. Then authorise once, interactively, because Telegram needs to send you a code:
 
@@ -152,7 +152,7 @@ docker compose run --rm bot pnpm run login:docker
 ```
 
 **This login step is required before the first `docker compose up -d`.** A fresh
-`td-session` volume has no account in it, and the bot exits with *"Telegram session is
+`td-session` directory has no account in it, and the bot exits with *"Telegram session is
 not authorized"*. Use `login:docker`, not `login` — the latter runs through `tsx`,
 which is a devDependency and is absent from the production image.
 
@@ -173,20 +173,39 @@ to it continuously; copying a live one gives you a torn file.
 The only file that matters is **`td.binlog`** — it holds the auth key. `db.sqlite*` is a
 rebuildable cache and `files/` is downloaded media; both can be skipped.
 
-```bash
-scp td-data/td.binlog user@server:/tmp/td.binlog
-```
-
-Then load it into the named volume (check the exact name with `docker volume ls` — it is
-prefixed with the compose project directory):
+Copy it straight into the bind-mounted directory beside `docker-compose.yml`:
 
 ```bash
-docker run --rm -v telegram-discord-bot_td-session:/dest -v /tmp/td.binlog:/src:ro busybox cp /src /dest/td.binlog
+scp td-data/td.binlog user@server:/path/to/deploy/td-session/td.binlog
 ```
 
+Then make it writable by the container's user:
+
 ```bash
-rm /tmp/td.binlog && docker compose up -d
+chown -R 1000:1000 td-session mirror-state
 ```
+
+The `chown` matters: the image runs as the unprivileged `node` user (uid 1000), and
+TDLib needs **write** access to `td.binlog`. A root-owned copy is readable but not
+writable, so TDLib falls back to an empty session and reports "not authorized" — the
+same symptom as never having logged in.
+
+```bash
+docker compose up -d
+```
+
+To verify what the container actually sees:
+
+```bash
+docker compose run --rm --entrypoint sh bot -c 'id && ls -la /data/td'
+```
+
+`td.binlog` should be listed and owned by uid 1000.
+
+> **The leading `./` in the compose mounts is load-bearing.** `./td-session:/data/td` is
+> a bind mount to the directory beside the compose file; `td-session:/data/td` — no dot —
+> is a *named volume* that Docker manages elsewhere and that silently ignores any
+> same-named folder you created. That mistake looks exactly like never having logged in.
 
 Three cautions:
 
@@ -231,7 +250,7 @@ The Dockerfile runs `pnpm install --frozen-lockfile` and `tsc`, so a dependency 
 docker compose up -d
 ```
 
-The `login:docker` step is still a one-off — the session lives in the `td-session` volume, so a new image does not invalidate it.
+The `login:docker` step is still a one-off — the session lives in `./td-session` on the host, so a new image does not invalidate it.
 
 To freeze a known-good build, pin the immutable tag instead of `:latest`:
 
