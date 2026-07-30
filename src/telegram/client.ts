@@ -7,10 +7,20 @@ import { logger } from '../logger.js';
 import type { MirrorMessage, Route } from '../types.js';
 import { normalize } from './normalize.js';
 
-/** Thrown when the session exists but is not logged in. */
+/** Thrown when the session directory exists but holds no logged-in account. */
 export class NotAuthorizedError extends SetupError {
   constructor() {
-    super('Telegram session is not authorized. Run `pnpm run login` first.');
+    super(
+      'Telegram session is not authorized — TD_DATABASE_DIR has no logged-in account.\n\n' +
+        'Log in once, interactively (Telegram sends a code):\n' +
+        '  local  :  pnpm run login\n' +
+        '  docker :  docker compose run --rm bot pnpm run login:docker\n\n' +
+        'Use `login:docker` inside a container — `pnpm run login` needs tsx, which is a\n' +
+        'devDependency and is not installed in the production image.\n\n' +
+        'In Docker the session lives in the td-session volume, so this is a one-off: it\n' +
+        'survives restarts and image updates. An existing session can be copied in instead\n' +
+        '— see "Moving an existing session" in the README.',
+    );
     this.name = 'NotAuthorizedError';
   }
 }
@@ -44,10 +54,12 @@ export function createTdlClient(opts: TelegramClientOptions): Client {
     databaseDirectory: opts.databaseDirectory,
     filesDirectory: opts.filesDirectory,
   });
-  // Attached immediately: tdl throws on an `error` event with no listener, and
-  // fatal startup failures (a locked session, bad api_id) arrive before anything
-  // else has had a chance to subscribe.
-  client.on('error', (err) => logger.error({ err }, 'TDLib error'));
+  // Attached immediately because tdl throws on an `error` event with no listener,
+  // and fatal startup failures (a locked session, bad api_id) arrive before anything
+  // else has subscribed. Logged at debug only: `ensureAuthorized` translates startup
+  // errors into an actionable message and `TelegramSource.start` reports runtime
+  // ones, so logging here too would just bury those behind a raw stack trace.
+  client.on('error', (err) => logger.debug({ err }, 'TDLib error (raw)'));
   return client;
 }
 
@@ -122,10 +134,30 @@ export async function ensureAuthorized(client: Client, timeoutMs = 60_000): Prom
     client.on('error', onError);
   });
 
+  // A wall-clock bound over the whole check, not just the update-waiting branch:
+  // a TDLib that neither answers `getAuthorizationState` nor emits an error would
+  // otherwise leave the process alive and silent forever.
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new SetupError(
+            `Telegram did not report an authorization state within ${Math.round(timeoutMs / 1000)}s.\n\n` +
+              'Most often another process holds the session in TD_DATABASE_DIR — check for a running\n' +
+              '`pnpm run dev`, a container, or a stray node process. It can also mean the network is\n' +
+              'blocking Telegram, or TD_DATABASE_DIR is not writable.',
+          ),
+        ),
+      timeoutMs,
+    );
+  });
+
   try {
-    await Promise.race([checkAuthorization(client, timeoutMs), fatal]);
+    await Promise.race([checkAuthorization(client, timeoutMs), fatal, timeout]);
   } finally {
     if (onError) client.off('error', onError);
+    clearTimeout(timer);
   }
 }
 

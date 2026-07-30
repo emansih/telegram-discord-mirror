@@ -151,11 +151,48 @@ Put `.env` and `config.json` on the host next to `docker-compose.yml` — both a
 docker compose run --rm bot pnpm run login:docker
 ```
 
+**This login step is required before the first `docker compose up -d`.** A fresh
+`td-session` volume has no account in it, and the bot exits with *"Telegram session is
+not authorized"*. Use `login:docker`, not `login` — the latter runs through `tsx`,
+which is a devDependency and is absent from the production image.
+
 Then start it detached:
 
 ```bash
 docker compose up -d
 ```
+
+### Moving an existing session
+
+Instead of logging in again on the server, an already-authorised session can be copied
+across — it is just a directory, and it is portable between Windows and Linux.
+
+**Stop every instance first.** TDLib holds an exclusive lock on `td.binlog` and writes
+to it continuously; copying a live one gives you a torn file.
+
+The only file that matters is **`td.binlog`** — it holds the auth key. `db.sqlite*` is a
+rebuildable cache and `files/` is downloaded media; both can be skipped.
+
+```bash
+scp td-data/td.binlog user@server:/tmp/td.binlog
+```
+
+Then load it into the named volume (check the exact name with `docker volume ls` — it is
+prefixed with the compose project directory):
+
+```bash
+docker run --rm -v telegram-discord-bot_td-session:/dest -v /tmp/td.binlog:/src:ro busybox cp /src /dest/td.binlog
+```
+
+```bash
+rm /tmp/td.binlog && docker compose up -d
+```
+
+Three cautions:
+
+- **`td.binlog` is a credential.** Anyone holding it is logged into that Telegram account. Move it over SSH, delete the copy afterwards, and never commit it or bake it into an image.
+- **Do not run both copies at once.** Two mirrors on one account means every post lands in Discord twice, and the two binlogs diverge.
+- Logging in fresh on the server is usually cleaner: it registers a *separate* device you can revoke independently from Telegram → Settings → Devices, and nothing sensitive crosses the network.
 
 ```bash
 docker compose logs -f bot
