@@ -1,0 +1,145 @@
+import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
+import type { DownloadedMedia, SkippedMedia } from '../telegram/media.js';
+import type { MirrorMessage } from '../types.js';
+
+/**
+ * Renders a normalized Telegram post into one or more Discord messages.
+ *
+ * Discord's hard limits drive most of the logic here:
+ *  - 4096 characters per embed description
+ *  - 6000 characters across all embeds in a message
+ *  - 10 embeds and 10 attachments per message
+ *  - the combined attachment size must fit the server's upload cap
+ */
+
+const EMBED_DESCRIPTION_LIMIT = 4096;
+const EMBED_TOTAL_LIMIT = 6000;
+const MAX_EMBEDS_PER_MESSAGE = 10;
+const MAX_ATTACHMENTS_PER_MESSAGE = 10;
+const AUTHOR_NAME_LIMIT = 256;
+
+/** Telegram blue, so mirrored posts are easy to pick out in a busy channel. */
+const ACCENT = 0x2aabee;
+
+export interface RenderInput {
+  message: MirrorMessage;
+  downloaded: DownloadedMedia[];
+  skipped: SkippedMedia[];
+  maxUploadBytes: number;
+}
+
+export interface OutgoingMessage {
+  embeds: EmbedBuilder[];
+  files: AttachmentBuilder[];
+}
+
+/**
+ * Splits text into chunks that fit an embed description, preferring to break at a
+ * paragraph or line boundary so sentences are not cut mid-word.
+ */
+function chunk(text: string, limit: number): string[] {
+  if (text.length <= limit) return text ? [text] : [];
+
+  const chunks: string[] = [];
+  let rest = text;
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit);
+    // Prefer a paragraph break, then a line break, then a space — but only if the
+    // break lands in the second half, otherwise the chunk wastes too much space.
+    let cut = window.lastIndexOf('\n\n');
+    if (cut < limit * 0.5) cut = window.lastIndexOf('\n');
+    if (cut < limit * 0.5) cut = window.lastIndexOf(' ');
+    if (cut <= 0) cut = limit;
+    chunks.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+function baseEmbed(message: MirrorMessage): EmbedBuilder {
+  const embed = new EmbedBuilder()
+    .setColor(ACCENT)
+    .setTimestamp(new Date(message.date * 1000));
+  // A linked author name turns the channel name into a jump-to-post link.
+  embed.setAuthor({
+    name: message.sourceTitle.slice(0, AUTHOR_NAME_LIMIT),
+    ...(message.link ? { url: message.link } : {}),
+  });
+  return embed;
+}
+
+/**
+ * Builds the Discord messages for one Telegram post. Returns an array because a
+ * long post, a large album, or a mix of both can exceed what a single message
+ * can carry.
+ */
+export function render(input: RenderInput): OutgoingMessage[] {
+  const { message, downloaded, skipped, maxUploadBytes } = input;
+
+  const notes: string[] = [];
+  if (message.unsupported) {
+    notes.push(`_(unsupported Telegram content: ${message.unsupported})_`);
+  }
+  for (const item of skipped) {
+    notes.push(`📎 _${item.reason}_`);
+  }
+  if (skipped.length > 0 && message.link) {
+    notes.push(`[View on Telegram](${message.link})`);
+  }
+
+  const body = [message.text, notes.join('\n')].filter(Boolean).join('\n\n');
+  const parts = chunk(body, EMBED_DESCRIPTION_LIMIT);
+
+  // A media-only post still needs one embed to carry the image and attribution.
+  if (parts.length === 0) parts.push('');
+
+  const messages: OutgoingMessage[] = [];
+  let current: OutgoingMessage = { embeds: [], files: [] };
+  let currentChars = 0;
+  let currentBytes = 0;
+
+  const flush = () => {
+    if (current.embeds.length > 0 || current.files.length > 0) messages.push(current);
+    current = { embeds: [], files: [] };
+    currentChars = 0;
+    currentBytes = 0;
+  };
+
+  for (const part of parts) {
+    if (
+      current.embeds.length >= MAX_EMBEDS_PER_MESSAGE ||
+      currentChars + part.length > EMBED_TOTAL_LIMIT
+    ) {
+      flush();
+    }
+    const embed = baseEmbed(message);
+    if (part) embed.setDescription(part);
+    current.embeds.push(embed);
+    currentChars += part.length;
+  }
+
+  // Images first: the first one is rendered inside the embed, the rest appear as
+  // Discord's native attachment grid underneath.
+  const ordered = [...downloaded.filter((m) => m.isImage), ...downloaded.filter((m) => !m.isImage)];
+
+  const firstImage = ordered[0];
+  if (firstImage?.isImage) {
+    const lastEmbed = current.embeds[current.embeds.length - 1];
+    lastEmbed?.setImage(`attachment://${firstImage.fileName}`);
+  }
+
+  for (const item of ordered) {
+    const wouldOverflowCount = current.files.length >= MAX_ATTACHMENTS_PER_MESSAGE;
+    // Discord applies the upload cap to the sum of a message's attachments, not
+    // to each file, so an album of individually-legal files can still be too big.
+    const wouldOverflowBytes = current.files.length > 0 && currentBytes + item.size > maxUploadBytes;
+    if (wouldOverflowCount || wouldOverflowBytes) flush();
+
+    current.files.push(new AttachmentBuilder(item.path, { name: item.fileName }));
+    currentBytes += item.size;
+  }
+
+  flush();
+  return messages;
+}

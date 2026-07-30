@@ -1,0 +1,36 @@
+{
+  "name": "telegram-discord-bot",
+  "version": "1.0.0",
+  "description": "Mirrors posts from a list of Telegram channels into Discord channels.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.6.2",
+  "scripts": {
+    "build": "tsc",
+    "start": "node --no-warnings=ExperimentalWarning dist/src/index.js",
+    "dev": "tsx watch src/index.ts",
+    "login": "tsx scripts/login.ts",
+    "list-chats": "tsx scripts/list-chats.ts",
+    "login:docker": "node dist/scripts/login.js",
+    "list-chats:docker": "node --no-warnings=ExperimentalWarning dist/scripts/list-chats.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "discord.js": "^14.27.0",
+    "dotenv": "^17.2.3",
+    "pino": "^10.0.0",
+    "prebuilt-tdlib": "^0.1008066.0",
+    "tdl": "^8.1.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "pino-pretty": "^13.1.2",
+    "tdlib-types": "npm:@prebuilt-tdlib/types@0.1008066.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

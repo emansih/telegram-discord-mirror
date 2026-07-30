@@ -1,0 +1,78 @@
+name: Build and publish Docker image
+
+on:
+  push:
+    branches: [main]
+  # Lets you rebuild from the Actions tab without pushing a commit.
+  workflow_dispatch:
+
+# A newer push to main supersedes a build that is still running.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build:
+    name: Build and push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required to push to GitHub Container Registry via GITHUB_TOKEN.
+      packages: write
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          # Built-in token — no secret to configure for GHCR.
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          # This action lowercases the image name, so a capitalised GitHub
+          # username or repo name is fine here.
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=sha
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # The Dockerfile runs `pnpm install --frozen-lockfile` and `tsc`, so a
+          # dependency or type error fails this step — the image is a build gate
+          # as well as an artifact.
+          #
+          # Layer cache across runs; installing deps is by far the slowest stage.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # Skips the attestation manifest, which otherwise shows up in the GHCR
+          # package list as a confusing "unknown/unknown" architecture entry.
+          provenance: false
+
+      - name: Summary
+        run: |
+          {
+            echo "### Image published"
+            echo
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,22 @@
+# CRITICAL: never ship host node_modules into the image.
+# prebuilt-tdlib resolves a platform-specific binary at install time — copying a
+# Windows install in would put tdjson.dll inside a Linux container and fail at runtime.
+# The Dockerfile runs `pnpm install --frozen-lockfile` itself.
+node_modules/
+dist/
+
+# This project builds from pnpm-lock.yaml; keep stray lockfiles out of the context.
+package-lock.json
+yarn.lock
+
+.env
+td-data/
+_td_database/
+data/
+tmp/
+
+.git/
+.github/
+.gitignore
+*.log
+README.md

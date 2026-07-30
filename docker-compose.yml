@@ -1,0 +1,26 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Overridden here so the paths always point at the mounted volumes,
+      # regardless of what .env says on the dev machine.
+      TD_DATABASE_DIR: /data/td
+      DB_PATH: /data/state/mirror.db
+      CONFIG_PATH: /app/config.json
+      NODE_ENV: production
+    volumes:
+      # The Telegram session. Without this volume you re-authorise on every restart.
+      - td-session:/data/td
+      # Dedup + message-id map.
+      - mirror-state:/data/state
+      # Routing config, mounted read-only so it can be edited without a rebuild.
+      - ./config.json:/app/config.json:ro
+    # Needed only for the one-off `login` run below; harmless otherwise.
+    stdin_open: true
+    tty: true
+
+volumes:
+  td-session:
+  mirror-state:

@@ -1,0 +1,30 @@
+node_modules/
+dist/
+
+# This project uses pnpm (see the packageManager field in package.json).
+# Ignored so a stray `npm install` cannot introduce a second, drifting lockfile —
+# the Dockerfile and CI both build from pnpm-lock.yaml.
+package-lock.json
+yarn.lock
+
+# Secrets
+.env
+
+# TDLib session — this directory IS the logged-in Telegram session. Never commit it.
+td-data/
+_td_database/
+
+# Local state
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Temp media staged between Telegram download and Discord upload
+tmp/
+
+*.log
+.DS_Store
+
+config.json

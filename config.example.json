@@ -1,0 +1,11 @@
+{
+  "maxUploadBytes": 10485760,
+  "albumWindowMs": 1500,
+  "routes": [
+    {
+      "label": "Example Channel",
+      "telegramChatId": -1001234567890,
+      "discordChannelId": "112233445566778899"
+    }
+  ]
+}
