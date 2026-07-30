@@ -2,7 +2,12 @@ import type { Client as DiscordClient } from 'discord.js';
 import type { Client as TdlClient } from 'tdl';
 import { loadConfig } from './config.js';
 import { MirrorDb } from './db.js';
-import { createDiscordClient, resolveDestinations } from './discord/client.js';
+import {
+  createDiscordClient,
+  PERMISSION_HELP,
+  resolveDestinations,
+  type UnusableDestination,
+} from './discord/client.js';
 import { SetupError } from './errors.js';
 import { logger } from './logger.js';
 import { AlbumCollector } from './mirror/albums.js';
@@ -29,10 +34,16 @@ async function main(): Promise<void> {
   let tdl: TdlClient | undefined;
 
   try {
-    // Discord first: a bad token or an unreachable channel should fail before a
+    // Discord first: a bad token or an unreachable channel should surface before a
     // Telegram session is opened.
     discord = await createDiscordClient(config.discordToken);
-    const destinations = await resolveDestinations(discord, config.routes);
+    const { destinations, unusable } = await resolveDestinations(discord, config.routes);
+
+    // Drop routes whose Discord channel is unusable rather than refusing to start.
+    // They are excluded from the watch set entirely, so their Telegram chats are
+    // never primed and no per-message "dropped" warning is emitted.
+    const routes = config.routes.filter((r) => destinations.has(r.discordChannelId));
+    if (unusable.length > 0) warnSkippedRoutes(unusable, routes.length);
 
     tdl = createTdlClient({
       apiId: config.apiId,
@@ -43,15 +54,15 @@ async function main(): Promise<void> {
     await ensureAuthorized(tdl);
     logger.info('Telegram session authorized');
 
-    const telegram = new TelegramSource(tdl, config.routes);
-    await telegram.primeChats(config.routes);
+    const telegram = new TelegramSource(tdl, routes);
+    await telegram.primeChats(routes);
 
     const queues = new ChannelQueues();
     const router = new Router({
       tdl,
       db,
       queues,
-      routes: config.routes,
+      routes,
       destinations,
       maxUploadBytes: config.maxUploadBytes,
       downloadTimeoutMs: config.downloadTimeoutMs,
@@ -75,7 +86,11 @@ async function main(): Promise<void> {
 
     telegram.start();
     logger.info(
-      { routes: config.routes.length, maxUploadMB: (config.maxUploadBytes / 1048576).toFixed(0) },
+      {
+        active: routes.length,
+        skipped: config.routes.length - routes.length,
+        maxUploadMB: (config.maxUploadBytes / 1048576).toFixed(0),
+      },
       'mirroring live messages',
     );
 
@@ -96,6 +111,39 @@ async function main(): Promise<void> {
     db.close();
     throw err;
   }
+}
+
+/**
+ * Announces routes that were dropped at startup.
+ *
+ * The process no longer refuses to start over one bad channel, so this is the only
+ * signal that part of the mirror is silently missing. It is deliberately a banner
+ * on stderr as well as a structured log line: a single `warn` among healthy startup
+ * output is far too easy to scroll past.
+ */
+function warnSkippedRoutes(unusable: UnusableDestination[], activeCount: number): void {
+  const skipped = unusable.flatMap((u) => u.labels);
+  const rule = '='.repeat(72);
+
+  const lines = [
+    '',
+    rule,
+    `  WARNING: ${skipped.length} route(s) SKIPPED — these channels will NOT be mirrored`,
+    rule,
+  ];
+  for (const item of unusable) {
+    lines.push(`  #${item.channelId}`);
+    lines.push(`    routes : ${item.labels.join(', ')}`);
+    lines.push(`    reason : ${item.reason}`);
+  }
+  lines.push('', ...PERMISSION_HELP.split('\n').map((l) => `  ${l}`));
+  lines.push('', `  Continuing with ${activeCount} working route(s).`, rule, '');
+  console.warn(lines.join('\n'));
+
+  logger.warn(
+    { skippedRoutes: skipped, activeRoutes: activeCount, details: unusable },
+    'some routes are not being mirrored',
+  );
 }
 
 function installShutdownHandlers(cleanup: () => Promise<void>): void {

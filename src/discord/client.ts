@@ -14,6 +14,19 @@ export interface Destination {
   channel: SendableChannels;
 }
 
+/** A configured channel the bot cannot post to, and why. */
+export interface UnusableDestination {
+  channelId: string;
+  /** Route labels pointing at this channel — what the user loses by skipping it. */
+  labels: string[];
+  reason: string;
+}
+
+export interface DestinationResolution {
+  destinations: Map<string, Destination>;
+  unusable: UnusableDestination[];
+}
+
 /** Paired with display names so a failure message reads like the Discord UI. */
 const REQUIRED: ReadonlyArray<readonly [bigint, string]> = [
   [PermissionsBitField.Flags.ViewChannel, 'View Channel'],
@@ -58,40 +71,41 @@ export async function createDiscordClient(token: string): Promise<Client<true>> 
 
 /**
  * Resolves every configured target channel up front and verifies the bot can
- * actually post there, so a misconfigured route fails loudly at startup instead
- * of silently dropping messages hours later.
+ * actually post there.
+ *
+ * Unusable channels are reported rather than thrown, so one misconfigured route
+ * cannot keep the working ones offline. The caller drops the affected routes and
+ * warns loudly. Only a total failure — nothing usable at all — is fatal.
  */
 export async function resolveDestinations(
   client: Client<true>,
   routes: Route[],
-): Promise<Map<string, Destination>> {
+): Promise<DestinationResolution> {
   const destinations = new Map<string, Destination>();
-  const problems: string[] = [];
+  const unusable: UnusableDestination[] = [];
 
   // Several Telegram channels may share one Discord channel; only check each once.
   const channelIds = [...new Set(routes.map((r) => r.discordChannelId))];
 
   for (const channelId of channelIds) {
-    const labels = routes
-      .filter((r) => r.discordChannelId === channelId)
-      .map((r) => r.label)
-      .join(', ');
+    const labels = routes.filter((r) => r.discordChannelId === channelId).map((r) => r.label);
+    const skip = (reason: string) => unusable.push({ channelId, labels, reason });
 
     let channel;
     try {
       channel = await client.channels.fetch(channelId);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      problems.push(`${channelId} (${labels}): could not be fetched — ${reason}`);
+      skip(`could not be fetched — ${reason}`);
       continue;
     }
 
     if (!channel) {
-      problems.push(`${channelId} (${labels}): no such channel`);
+      skip('no such channel');
       continue;
     }
     if (channel.isDMBased() || !channel.isSendable()) {
-      problems.push(`${channelId} (${labels}): not a channel this bot can post in`);
+      skip('not a channel this bot can post in');
       continue;
     }
 
@@ -103,21 +117,30 @@ export async function resolveDestinations(
         ? REQUIRED.filter(([flag]) => !perms.has(flag)).map(([, name]) => name)
         : ['all (bot is not in the server)'];
       if (missing.length > 0) {
-        problems.push(`${channelId} (${labels}): missing permission(s) — ${missing.join(', ')}`);
+        skip(`missing permission(s) — ${missing.join(', ')}`);
         continue;
       }
     }
 
     destinations.set(channelId, { channelId, channel });
-    logger.info({ channelId, routes: labels }, 'discord destination ready');
+    logger.info({ channelId, routes: labels.join(', ') }, 'discord destination ready');
   }
 
-  if (problems.length > 0) {
+  if (destinations.size === 0) {
     throw new SetupError(
-      `Some Discord destinations are unusable:\n${problems.map((p) => `  - ${p}`).join('\n')}\n` +
-        'Invite the bot to the server and grant it View Channel, Send Messages, Embed Links and Attach Files.',
+      `No usable Discord destination among ${channelIds.length} configured channel(s):\n` +
+        unusable.map((u) => `  - ${u.channelId} (${u.labels.join(', ')}): ${u.reason}`).join('\n') +
+        `\n\n${PERMISSION_HELP}`,
     );
   }
 
-  return destinations;
+  return { destinations, unusable };
 }
+
+/** Shown whenever a destination is rejected — the two causes look identical otherwise. */
+export const PERMISSION_HELP =
+  'If the bot is not in the server: invite it with View Channel, Send Messages, Embed Links and Attach Files.\n' +
+  'If it already is: the channel has an overwrite denying it. A server-wide grant does NOT override a\n' +
+  "channel-level deny, so open Edit Channel -> Permissions and add the bot's own role explicitly.\n" +
+  'Watch for a name collision — if an older bot left a role behind, Discord suffixes the new one ("MyBot2"),\n' +
+  'and overwrites naming the old role will not apply to it.';
