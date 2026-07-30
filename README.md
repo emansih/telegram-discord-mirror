@@ -80,11 +80,27 @@ Enter the phone number, the code Telegram sends, and the 2FA password if the acc
 
 ### 6. Find your channel IDs
 
+`config.json` keys on the **numeric** chat id, not the `@username` — usernames can change, ids cannot. Two ways to get one:
+
+**If you know the @username or t.me link:**
+
+```bash
+pnpm run resolve-chat RGNNTicker @IUENG https://t.me/somechannel
+```
+
+Prints the id, title, kind (channel / supergroup / bot), and whether the account has joined — plus a ready-to-paste route block. This works even for public chats you have **not** joined yet, so you can check an id before subscribing. It warns when you are not a member, because TDLib only delivers updates for chats the account is actually in.
+
+**To browse everything the account can see:**
+
 ```bash
 pnpm run list-chats
 ```
 
-This prints every chat the account can see, channels first, and ends with a ready-to-paste `config.json` skeleton. **If a channel you want is missing, the account has not joined it** — join it in a Telegram client and re-run.
+Lists every chat, channels first. **If a channel you want is missing, the account has not joined it** — join it in a Telegram client and re-run.
+
+For a **private** channel (a `t.me/+hash` invite) there is no public username to resolve: join it first, then use `list-chats`.
+
+Channel ids look like `-1001064978090` — a `-100` prefix on the internal id. Bot and user DMs are plain positive numbers such as `2122119958`. Both are valid in `config.json`.
 
 ### 7. Map channels to Discord
 
@@ -118,12 +134,18 @@ pnpm run dev
 
 ## Deploying with Docker
 
+[docker-compose.yml](docker-compose.yml) pulls the prebuilt image published by CI — it does not build locally:
+
+```yaml
+image: ghcr.io/emansih/telegram-discord-mirror:latest
+```
+
 Two things matter for a Windows-dev → Linux-deploy split:
 
 1. **Dependencies are installed inside the image.** `prebuilt-tdlib` picks a platform-specific binary at install time, so a `node_modules` built on Windows would put `tdjson.dll` inside a Linux container. `.dockerignore` excludes `node_modules` so this cannot happen by accident.
 2. **The session lives on a volume.** `TD_DATABASE_DIR` is mounted as the `td-session` volume; without it you would re-authorise on every restart.
 
-Copy `.env` and `config.json` to the host, then authorise once — interactively, because Telegram needs to send you a code:
+Put `.env` and `config.json` on the host next to `docker-compose.yml` — both are gitignored, so they never ship inside the image. Then authorise once, interactively, because Telegram needs to send you a code:
 
 ```bash
 docker compose run --rm bot pnpm run login:docker
@@ -132,7 +154,7 @@ docker compose run --rm bot pnpm run login:docker
 Then start it detached:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 ```bash
@@ -140,6 +162,14 @@ docker compose logs -f bot
 ```
 
 The session persists across `docker compose restart` and `docker compose up -d` from then on.
+
+To build from local source instead — useful when testing a change before pushing — override the image:
+
+```bash
+docker compose build && docker compose up -d
+```
+
+...after adding `build: .` back alongside `image:` in the compose file.
 
 ---
 
@@ -151,39 +181,37 @@ It pushes to **GitHub Container Registry**, which needs no secrets — the built
 
 | Tag | Use |
 |---|---|
-| `ghcr.io/<owner>/<repo>:latest` | Always the newest build of `main` |
-| `ghcr.io/<owner>/<repo>:sha-<short>` | Immutable — pin deployments to this |
+| `ghcr.io/emansih/telegram-discord-mirror:latest` | Always the newest build of `main` |
+| `ghcr.io/emansih/telegram-discord-mirror:sha-<short>` | Immutable — pin deployments to this |
 
 The Dockerfile runs `pnpm install --frozen-lockfile` and `tsc`, so a dependency or type error fails the workflow. The image is a build gate as well as an artifact.
 
-### Deploying the published image
+### Updating a running deployment
 
-Swap the `build: .` line in [docker-compose.yml](docker-compose.yml) for the published image:
-
-```yaml
-services:
-  bot:
-    image: ghcr.io/<owner>/<repo>:latest
-```
-
-**GHCR packages are private by default.** Either make the package public (repo → Packages → the package → Package settings → Change visibility), or authenticate on the server with a personal access token that has `read:packages`:
+`pull_policy: always` means `up -d` fetches the newest `:latest` rather than reusing a stale local copy:
 
 ```bash
-echo "$GITHUB_PAT" | docker login ghcr.io -u <your-username> --password-stdin
-```
-
-Then pull and restart:
-
-```bash
-docker compose pull && docker compose up -d
+docker compose up -d
 ```
 
 The `login:docker` step is still a one-off — the session lives in the `td-session` volume, so a new image does not invalidate it.
 
+To freeze a known-good build, pin the immutable tag instead of `:latest`:
+
+```yaml
+image: ghcr.io/emansih/telegram-discord-mirror:sha-1a2b3c4
+```
+
+**GHCR packages are private by default**, so the first pull on the server will 401 unless you either make the package public (repo → Packages → the package → Package settings → Change visibility) or authenticate with a personal access token carrying `read:packages`:
+
+```bash
+echo "$GITHUB_PAT" | docker login ghcr.io -u emansih --password-stdin
+```
+
 ### Variations
 
 - **arm64 (Graviton, Pi, Ampere):** add `platforms: linux/amd64,linux/arm64` to the build step. Both `prebuilt-tdlib` and `tdl` ship arm64 glibc binaries, so it works — but the arm64 leg builds under QEMU emulation and is much slower.
-- **Docker Hub instead of GHCR:** set `REGISTRY: docker.io`, change `images:` to `<user>/telegram-discord-bot`, and give `login-action` `username: ${{ secrets.DOCKERHUB_USERNAME }}` / `password: ${{ secrets.DOCKERHUB_TOKEN }}`.
+- **Docker Hub instead of GHCR:** set `REGISTRY: docker.io`, change `images:` to `<user>/telegram-discord-mirror`, and give `login-action` `username: ${{ secrets.DOCKERHUB_USERNAME }}` / `password: ${{ secrets.DOCKERHUB_TOKEN }}`.
 - **Skip rebuilds for docs-only commits:** add `paths-ignore: ['**.md']` under `on.push`.
 
 ---

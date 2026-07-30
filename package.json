@@ -14,8 +14,10 @@
     "dev": "tsx watch src/index.ts",
     "login": "tsx scripts/login.ts",
     "list-chats": "tsx scripts/list-chats.ts",
+    "resolve-chat": "tsx scripts/resolve-chat.ts",
     "login:docker": "node dist/scripts/login.js",
     "list-chats:docker": "node --no-warnings=ExperimentalWarning dist/scripts/list-chats.js",
+    "resolve-chat:docker": "node --no-warnings=ExperimentalWarning dist/scripts/resolve-chat.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,6 +1,11 @@
 services:
   bot:
-    build: .
+    # Published by .github/workflows/docker.yml on every push to main.
+    # Pin to a :sha-<short> tag instead of :latest to freeze a known-good build.
+    image: ghcr.io/emansih/telegram-discord-mirror:latest
+    # `docker compose up -d` fetches the newest :latest rather than reusing a stale
+    # local copy. Container restarts do not re-pull, so this costs nothing at runtime.
+    pull_policy: always
     restart: unless-stopped
     env_file: .env
     environment:
@@ -16,8 +21,9 @@ services:
       # Dedup + message-id map.
       - mirror-state:/data/state
       # Routing config, mounted read-only so it can be edited without a rebuild.
+      # config.json is gitignored, so place it on the host next to this file.
       - ./config.json:/app/config.json:ro
-    # Needed only for the one-off `login` run below; harmless otherwise.
+    # Needed only for the one-off `login:docker` run; harmless otherwise.
     stdin_open: true
     tty: true
 
