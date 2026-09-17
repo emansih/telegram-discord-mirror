@@ -146,6 +146,12 @@ export interface TelegramRoute extends RouteBase {
   source: 'telegram';
   /** Channels are -100-prefixed negatives; bot/user DMs are plain positives. */
   telegramChatId: number;
+  /**
+   * Also mirror messages the logged-in account itself sent to this chat. Off by
+   * default — a channel mirror wants what other people post. Turning it on is what
+   * makes a DM route read as a two-sided conversation rather than half of one.
+   */
+  includeOutgoing: boolean;
 }
 
 /** Which slice of an author's feed to mirror. See app.bsky.feed.getAuthorFeed. */

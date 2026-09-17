@@ -45,7 +45,12 @@ async function main(): Promise<void> {
 
   await ensureAuthorized(client);
 
-  const routes: Array<{ label: string; telegramChatId: number; discordChannelId: string }> = [];
+  const routes: Array<{
+    label: string;
+    telegramChatId: number;
+    discordChannelId: string;
+    includeOutgoing?: boolean;
+  }> = [];
 
   for (const input of inputs) {
     const parsed = parseUsername(input);
@@ -74,6 +79,9 @@ async function main(): Promise<void> {
     console.log(`  title   : ${chat.title}`);
 
     let canReceive = true;
+    // Only worth printing where it changes the outcome: a DM is the case where
+    // leaving own messages out mirrors half a conversation.
+    let suggestOutgoing = false;
     if (chat.type._ === 'chatTypeSupergroup') {
       const supergroup = await client.invoke({
         _: 'getSupergroup',
@@ -91,8 +99,9 @@ async function main(): Promise<void> {
       const user = await client.invoke({ _: 'getUser', user_id: chat.type.user_id });
       const isBot = user.type._ === 'userTypeBot';
       console.log(`  kind    : ${isBot ? 'bot (private chat)' : 'user (private chat)'}`);
-      console.log('  note    : private chats produce no t.me links, and your own outgoing');
-      console.log('            messages are never mirrored — only what the other side sends.');
+      suggestOutgoing = true;
+      console.log('  note    : private chats produce no t.me links. Only what the other side');
+      console.log('            sends is mirrored unless you set "includeOutgoing": true.');
     } else {
       console.log(`  kind    : ${chat.type._}`);
     }
@@ -102,6 +111,7 @@ async function main(): Promise<void> {
         label: chat.title,
         telegramChatId: chat.id,
         discordChannelId: 'REPLACE_WITH_DISCORD_CHANNEL_ID',
+        ...(suggestOutgoing ? { includeOutgoing: false } : {}),
       });
     }
   }

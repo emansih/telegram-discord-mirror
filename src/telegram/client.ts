@@ -228,6 +228,8 @@ export class TelegramSource implements MirrorSource {
   readonly #routes: TelegramRoute[];
   readonly #titles = new Map<number, string>();
   readonly #watched: Set<number>;
+  /** Chats whose route opted into mirroring the account's own messages. */
+  readonly #mirrorOutgoing: Set<number>;
   #startedAt = 0;
   #handler?: (message: MirrorMessage) => void;
   #stopped = false;
@@ -236,6 +238,9 @@ export class TelegramSource implements MirrorSource {
     this.client = client;
     this.#routes = routes;
     this.#watched = new Set(routes.map((r) => r.telegramChatId));
+    this.#mirrorOutgoing = new Set(
+      routes.filter((r) => r.includeOutgoing).map((r) => r.telegramChatId),
+    );
     for (const route of routes) this.#titles.set(route.telegramChatId, route.label);
   }
 
@@ -339,7 +344,10 @@ export class TelegramSource implements MirrorSource {
 
     const message = update.message;
     if (!this.#watched.has(message.chat_id)) return;
-    if (message.is_outgoing) return;
+    // Own messages are dropped unless the route asked for them. They arrive as
+    // ordinary updateNewMessage events whatever device sent them, since this client
+    // never sends anything itself.
+    if (message.is_outgoing && !this.#mirrorOutgoing.has(message.chat_id)) return;
     if (message.date < this.#startedAt) return;
 
     void this.#emit(message);

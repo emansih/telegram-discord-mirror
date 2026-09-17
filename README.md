@@ -47,6 +47,7 @@ Telegram only:
 | Photos, video, documents, audio, voice, stickers | Re-uploaded |
 | Albums (media groups) | Reassembled into a single Discord message |
 | Polls | Question and options rendered as text |
+| Your own messages | Skipped by default; `includeOutgoing: true` mirrors them too |
 
 Bluesky only:
 
@@ -167,7 +168,8 @@ cp config.example.json config.json
       "source": "telegram",
       "label": "Example Channel",
       "telegramChatId": -1001234567890,
-      "discordChannelId": "112233445566778899"
+      "discordChannelId": "112233445566778899",
+      "includeOutgoing": false      // optional, this is the default
     },
     {
       "source": "bluesky",
@@ -188,6 +190,17 @@ keep working unchanged.
 Get the Discord channel id with Developer Mode → right-click a channel → **Copy
 Channel ID**. Several sources may point at the same Discord channel; each source may
 appear only once.
+
+**Telegram route options:**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `telegramChatId` | — | Numeric chat id. Channels are `-100`-prefixed negatives; bot and user DMs are plain positives |
+| `includeOutgoing` | `false` | Also mirror messages **the logged-in account sends** in this chat. Mainly for DM routes — the default mirrors only what the other side sends, which is half a conversation. Both directions carry the chat name as the embed author, so they are not distinguished in Discord |
+
+Sending still never happens from here: `includeOutgoing` only stops the mirror from
+discarding your own messages when they arrive as updates, whichever device you sent
+them from. Messages sent while the bot was down are not backfilled.
 
 **Bluesky route options:**
 
@@ -446,6 +459,7 @@ The pieces left out are all small additions, and the schema already accommodates
 | `Telegram session is not authorized` | Run `pnpm run login` (or `login:docker` in the container). |
 | `TG_API_ID ... must be set because config.json contains at least one Telegram route` | Add the credentials, or drop the Telegram routes to run Bluesky-only. |
 | Starts cleanly but nothing Telegram mirrors | The account has not joined the channel, or the id is wrong. Re-run `pnpm run list-chats`. |
+| Telegram DM mirrors only the other side | Expected. Set `"includeOutgoing": true` on that route to mirror your own messages too. |
 | `None of the configured channels could be loaded` | Same as above, for every route. |
 | `None of the ... Bluesky profile(s) could be resolved` | Bad `actor`. Check it with `pnpm run resolve-bluesky <handle>`. |
 | Bluesky route is quiet | Expected — nothing is posted until the account posts again. `seedCount` only ever applies on a profile's first run. Set `LOG_LEVEL=debug` to see each poll. |

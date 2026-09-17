@@ -16,6 +16,12 @@ const telegramRouteSchema = z.object({
   // Channel chat ids are large negatives, e.g. -1001234567890.
   telegramChatId: z.number().int(),
   discordChannelId: snowflake,
+  /**
+   * Mirror the account's own messages in this chat too. Defaults off so existing
+   * channel routes are unchanged; mainly useful on a DM route, where without it
+   * only the other side's half of the conversation reaches Discord.
+   */
+  includeOutgoing: z.boolean().default(false),
 });
 
 /**

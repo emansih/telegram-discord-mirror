@@ -38,5 +38,13 @@
     "tdlib-types": "npm:@prebuilt-tdlib/types@0.1008066.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "tdl"
+    ],
+    "ignoredBuiltDependencies": [
+      "esbuild"
+    ]
   }
 }
