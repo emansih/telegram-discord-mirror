@@ -1,6 +1,6 @@
 # Debian bookworm ships glibc 2.36, comfortably above prebuilt-tdlib's >= 2.22
 # requirement. Alpine would need the musl TDLib build; bookworm is lower friction.
-FROM node:24-bookworm-slim AS build
+FROM node:24.22.1-bookworm-slim AS build
 
 WORKDIR /app
 
@@ -27,7 +27,7 @@ COPY scripts ./scripts
 RUN pnpm run build
 
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24.22.1-bookworm-slim AS runtime
 
 # TDLib needs CA certificates to validate its TLS connections to Telegram.
 RUN apt-get update \
