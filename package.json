@@ -24,20 +24,20 @@
     "test": "node --no-warnings=ExperimentalWarning --test \"dist/test/**/*.test.js\""
   },
   "dependencies": {
-    "@atproto/api": "^0.20.34",
-    "discord.js": "^14.27.0",
-    "dotenv": "^17.2.3",
-    "pino": "^10.0.0",
-    "prebuilt-tdlib": "^0.1008066.0",
+    "@atproto/api": "^0.33.3",
+    "discord.js": "^14.28.1",
+    "dotenv": "^18.0.10",
+    "pino": "^10.4.0",
+    "prebuilt-tdlib": "^0.1008071.0",
     "tdl": "^8.1.0",
-    "zod": "^4.1.12"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.10.1",
-    "pino-pretty": "^13.1.2",
-    "tdlib-types": "npm:@prebuilt-tdlib/types@0.1008066.0",
-    "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "@types/node": "^24.19.4",
+    "pino-pretty": "^13.2.0",
+    "tdlib-types": "npm:@prebuilt-tdlib/types@0.1008071.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

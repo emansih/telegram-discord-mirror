@@ -2,7 +2,7 @@
 
 Mirrors posts from Telegram channels and Bluesky profiles into Discord channels.
 
-- **Telegram:** [TDLib](https://core.telegram.org/tdlib) 1.8.66, Telegram's official client library, via [`tdl`](https://github.com/Bannerets/tdl) + `prebuilt-tdlib`
+- **Telegram:** [TDLib](https://core.telegram.org/tdlib) 1.8.71, Telegram's official client library, via [`tdl`](https://github.com/Bannerets/tdl) + `prebuilt-tdlib`
 - **Bluesky:** [`@atproto/api`](https://github.com/bluesky-social/atproto/tree/main/packages/api), Bluesky's official SDK
 - **Discord:** [discord.js](https://discord.js.org) v14
 - **TypeScript**, ESM, Node 24. State in SQLite via built-in `node:sqlite` — no native modules to compile.

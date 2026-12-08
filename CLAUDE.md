@@ -9,8 +9,8 @@ real debugging time. Read it before changing anything under `src/`.
 Mirrors posts from Telegram channels **and Bluesky profiles** into Discord channels.
 TypeScript, ESM, Node 24. Either source works alone.
 
-- **Telegram:** TDLib 1.8.66 via `tdl` v8 + `prebuilt-tdlib` (+ `tdlib-types` aliased, see below)
-- **Bluesky:** `@atproto/api` v0.20.34 — Bluesky's own SDK, ESM-only, `engines: node >=22`
+- **Telegram:** TDLib 1.8.71 via `tdl` v8 + `prebuilt-tdlib` (+ `tdlib-types` aliased, see below)
+- **Bluesky:** `@atproto/api` v0.33.3 — Bluesky's own SDK, ESM-only, `engines: node >=22`
 - **Discord:** discord.js v14
 - **State:** `node:sqlite` (built in — deliberately no native module to compile)
 - **Package manager:** pnpm 10.6.2, pinned via `packageManager`. `package-lock.json` and `yarn.lock` are gitignored so a stray `npm install` cannot create a second, drifting lockfile.
@@ -125,7 +125,7 @@ before Bluesky (`discord/publisher.ts` imported from `telegram/media.ts`;
 
 ## Toolchain traps
 
-- **`tdlib-types` on npm is deprecated and version-drifted.** It is aliased in `package.json`: `"tdlib-types": "npm:@prebuilt-tdlib/types@0.1008066.0"`. That package is generated for exactly the bundled TDLib version. `tdl`'s own `.d.ts` does a bare `from 'tdlib-types'`, which is why the alias (not a plain dependency) is required. **Bump it in lockstep with `prebuilt-tdlib`.**
+- **`tdlib-types` on npm is deprecated and version-drifted.** It is aliased in `package.json`: `"tdlib-types": "npm:@prebuilt-tdlib/types@0.1008071.0"`. That package is generated for exactly the bundled TDLib version. `tdl`'s own `.d.ts` does a bare `from 'tdlib-types'`, which is why the alias (not a plain dependency) is required. **Bump it in lockstep with `prebuilt-tdlib`.**
 - **`--ignore-scripts` is safe and intentional in the Dockerfile.** Audited: across 54 production packages only `tdl` has an install script (`node-gyp-build`), and it resolves its prebuilt addon at *require* time. Verified by running TDLib against an install where scripts never ran. `node:24-bookworm-slim` has no C++ toolchain, so this removes the only path that could try to compile. pnpm 10 blocks dependency scripts by default anyway (`Ignored build scripts: esbuild, tdl`).
 - **`prebuilt-tdlib` picks glibc vs musl at runtime**, parsing `/proc/self/exe`'s ELF interpreter — so lockfile `libc` filtering is irrelevant. Prebuilds exist for win32-x64, linux-x64/arm64 (glibc + musl), darwin.
 - **Build output is `dist/src/…`, `dist/scripts/…` and `dist/test/…`** because `rootDir` is `.` with all three trees in `include`. `start` must point at `dist/src/index.js`, not `dist/index.js`. `test/` is not copied into the Docker image, so the image build simply compiles fewer files — no Dockerfile change needed.
