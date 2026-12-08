@@ -93,8 +93,10 @@ export class Router {
       let firstSentId: string | undefined;
       for (const payload of outgoing) {
         const sent = await destination.channel.send({
+          ...(payload.content ? { content: payload.content } : {}),
           embeds: payload.embeds,
           files: payload.files,
+          allowedMentions: payload.allowedMentions,
         });
         firstSentId ??= sent.id;
       }

@@ -16,9 +16,10 @@ import type * as Td from 'tdlib-types';
  */
 
 /**
- * Cap for the body of any single fenced block. Discord's embed description limit
- * is 4096; the publisher's `chunk()` can split a longer fence across embeds, but a
- * 4000-char table is unreadable anyway, so cap well below.
+ * Cap for the body of any single fenced block. Message content is limited to 2000
+ * characters; the publisher's `chunk()` splits a longer fence across messages
+ * (closing and reopening it), but a 4000-char table is unreadable anyway, so cap
+ * at about two messages' worth.
  */
 const FENCE_BODY_LIMIT = 3800;
 /** Room reserved for the truncation marker line. */

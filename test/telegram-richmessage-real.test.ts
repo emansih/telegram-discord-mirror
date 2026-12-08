@@ -4,7 +4,7 @@ import type * as Td from 'tdlib-types';
 import { render } from '../src/discord/publisher.js';
 import { normalize } from '../src/telegram/normalize.js';
 import { displayWidth } from '../src/telegram/richMessage.js';
-import type { MirrorMessage } from '../src/types.js';
+import type { DownloadedMedia, MirrorMessage } from '../src/types.js';
 import { IUENG_7485, RGNN_9174 } from './fixtures/rich-messages.js';
 
 /** Real captured `messageRichMessage` contents (see fixtures/rich-messages.ts). */
@@ -21,6 +21,12 @@ function toMessage(f: Fixture): Td.message {
     is_outgoing: false,
     content: f.content,
   } as Td.message;
+}
+
+/** Stands in for the fetcher: the extracted photo as if it had been downloaded. */
+function asDownloaded(message: MirrorMessage): DownloadedMedia {
+  const m = message.media[0]!;
+  return { ...m, path: `/tmp/${m.fileName}` };
 }
 
 const norm = (f: Fixture): MirrorMessage => normalize(toMessage(f), 'Chan', 'https://t.me/c/1/2');
@@ -71,12 +77,19 @@ describe('real post: RGNNticker/9174', () => {
     assert.ok(!out.text.includes('[photo]'));
   });
 
-  it('renders as one message with balanced fences', () => {
-    const messages = render({ message: out, downloaded: [], skipped: [], maxUploadBytes: 10_000_000 });
+  it('renders as one message: content with a balanced table, plus embed and image', () => {
+    const messages = render({ message: out, downloaded: [asDownloaded(out)], skipped: [], maxUploadBytes: 10_000_000 });
     assert.equal(messages.length, 1);
-    const embeds = messages[0]?.embeds ?? [];
-    assert.equal(embeds.length, 1);
-    assert.equal(fences(embeds[0]?.data.description ?? '') % 2, 0);
+    const m = messages[0]!;
+    assert.ok((m.content ?? '').length <= 2000);
+    assert.equal(fences(m.content ?? ''), 2);
+    assert.equal(m.embeds.length, 1);
+    assert.equal(m.embeds[0]?.data.description, undefined);
+    assert.equal(m.embeds[0]?.data.image?.url, `attachment://photo_${RGNN_9174.id}.jpg`);
+    assert.equal(m.files.length, 1);
+    assert.deepEqual(m.allowedMentions.parse, []);
+    // The link in the body is wrapped so Discord does not unfurl a second preview.
+    assert.ok((m.content ?? '').includes('(<https://www.ingress.com/news/2026-cygnus-globaldeploy>)'));
   });
 });
 
@@ -126,9 +139,14 @@ describe('real post: IUENG/7485', () => {
     assert.ok(!out.text.includes('[photo]'));
   });
 
-  it('renders as one message with balanced fences', () => {
-    const messages = render({ message: out, downloaded: [], skipped: [], maxUploadBytes: 10_000_000 });
+  it('renders as one message: content with a balanced table, plus embed and image', () => {
+    const messages = render({ message: out, downloaded: [asDownloaded(out)], skipped: [], maxUploadBytes: 10_000_000 });
     assert.equal(messages.length, 1);
-    assert.equal(fences(messages[0]?.embeds[0]?.data.description ?? '') % 2, 0);
+    const m = messages[0]!;
+    assert.ok((m.content ?? '').length <= 2000);
+    assert.equal(fences(m.content ?? ''), 2);
+    assert.equal(m.embeds[0]?.data.description, undefined);
+    assert.equal(m.files.length, 1);
+    assert.ok((m.content ?? '').includes('Source: <https://ingress.com/news/2026-cygnus-results>'));
   });
 });

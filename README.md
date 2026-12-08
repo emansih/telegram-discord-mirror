@@ -33,8 +33,9 @@ Both sources:
 
 | | |
 |---|---|
-| Text posts | Rendered as an embed, author = channel or account name, linked to the original post |
-| Long posts | Split across multiple embeds at paragraph boundaries, nothing truncated |
+| Text posts | The text is the message body (full chat width, so tables stay readable); a small embed under it carries the channel or account name linked to the original post, the timestamp and any image |
+| Long posts | Split across multiple messages (2000 characters each) at paragraph boundaries, nothing truncated; the embed sits under the last one |
+| Mentions and links | `@everyone`/`@here`/user and role mentions in a post never ping, and links are wrapped so Discord does not add its own preview |
 | Media | Downloaded from the source and re-uploaded to Discord, so it survives upstream deletion |
 | Files over the upload limit | Not uploaded; a note plus a link to the original is posted instead |
 | Unknown content types | Posted as a short stub with a permalink, never silently dropped |
@@ -384,7 +385,7 @@ Both sources produce `MirrorMessage`; everything downstream of that is shared.
 | [src/bluesky/normalize.ts](src/bluesky/normalize.ts) | Feed item → `MirrorMessage`, embed views, link-facet expansion |
 | [src/bluesky/media.ts](src/bluesky/media.ts) | Bounded HTTPS fetch into the staging dir |
 | [src/discord/client.ts](src/discord/client.ts) | Login, channel resolution, permission preflight |
-| [src/discord/publisher.ts](src/discord/publisher.ts) | Embed and attachment rendering within Discord's limits |
+| [src/discord/publisher.ts](src/discord/publisher.ts) | Message body, attribution embed and attachment rendering within Discord's limits |
 | [src/mirror/albums.ts](src/mirror/albums.ts) | Media-group reassembly (Telegram only in practice) |
 | [src/mirror/queue.ts](src/mirror/queue.ts) | Per-channel serial delivery with retry |
 | [src/mirror/router.ts](src/mirror/router.ts) | Routing + the delivery pipeline |
@@ -409,7 +410,7 @@ A few decisions worth knowing:
 pnpm test
 ```
 
-172 checks over rendering and album merging, both normalizers, album-collector
+205 checks over rendering and album merging, both normalizers, album-collector
 timing, filename sanitizing, the SQLite dedup and legacy migration, and the Bluesky
 poll's cold-start and watermark behaviour. The Bluesky normalizer runs against real
 `getAuthorFeed` responses captured in [test/fixtures](test/fixtures), so every embed
@@ -420,13 +421,13 @@ Then work through this after first run:
 
 | Case | Expected |
 |---|---|
-| Plain text post | Embed, source name as author, text as description |
-| Post over 4096 chars | Split across embeds, nothing lost |
-| Single photo + caption | One message, image inline in the embed |
+| Plain text post | Text as the message body, with a small embed under it (source name as linked author, timestamp) |
+| Post over 2000 chars | Split across messages, nothing lost; only the last carries the embed |
+| Single photo + caption | One message: caption as the body, image inline in the embed |
 | Telegram album of 3–5 photos | **One** Discord message, all images, caption once |
 | Bluesky post with 4 images | **One** Discord message, all four attached |
 | Document over the limit | No upload; "over the limit" note plus a working link |
-| Media with no caption | Embed with no description, no crash |
+| Media with no caption | Just the embed and image, no body, no crash |
 | Sticker | Posted as a file (`.tgs` is Lottie JSON and will not render — expected) |
 | Poll | Question and options as readable text |
 | Bluesky quote post | Blockquote naming the quoted author, with its permalink |
