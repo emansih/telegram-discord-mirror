@@ -41,27 +41,86 @@ export interface OutgoingMessage {
   files: AttachmentBuilder[];
 }
 
+/** Room kept for the "\n```" appended when a chunk ends inside a code fence. */
+const FENCE_CLOSE = '\n```';
+const FENCE_LINE = /^ {0,3}```(.*)$/;
+const MAX_INFO = 20;
+
 /**
  * Splits text into chunks that fit an embed description, preferring to break at a
  * paragraph or line boundary so sentences are not cut mid-word.
+ *
+ * Fence-aware: a chunk boundary that lands inside an open ``` fence closes it at
+ * the end of the chunk and reopens it (same info string) at the start of the next,
+ * so no embed ever renders with a dangling fence. A boundary between fences is
+ * preferred when one is reasonably close. Every chunk, markers included, is at
+ * most `limit` long.
  */
-function chunk(text: string, limit: number): string[] {
+export function chunk(text: string, limit: number): string[] {
   if (text.length <= limit) return text ? [text] : [];
 
   const chunks: string[] = [];
   let rest = text;
-  while (rest.length > limit) {
-    const window = rest.slice(0, limit);
-    // Prefer a paragraph break, then a line break, then a space — but only if the
-    // break lands in the second half, otherwise the chunk wastes too much space.
-    let cut = window.lastIndexOf('\n\n');
-    if (cut < limit * 0.5) cut = window.lastIndexOf('\n');
-    if (cut < limit * 0.5) cut = window.lastIndexOf(' ');
-    if (cut <= 0) cut = limit;
-    chunks.push(rest.slice(0, cut).trimEnd());
-    rest = rest.slice(cut).trimStart();
+  let open: string | null = null; // info string of the fence open at the start of `rest`
+  while (rest.length > 0) {
+    const prefix = open !== null ? `\`\`\`${open}\n` : '';
+    if (prefix.length + rest.length <= limit) {
+      chunks.push(prefix + rest);
+      break;
+    }
+    const budget = Math.max(1, limit - prefix.length - FENCE_CLOSE.length);
+    const window = rest.slice(0, budget + 1);
+
+    // Walk the complete lines of the window, tracking fence state at each break.
+    let state: string | null = open;
+    let closedPara = -1;
+    let closedLine = -1;
+    let lastLine = -1;
+    let lastLineState: string | null = open;
+    let pos = 0;
+    for (;;) {
+      const nl = window.indexOf('\n', pos);
+      if (nl < 0 || nl > budget) break;
+      const m = FENCE_LINE.exec(window.slice(pos, nl));
+      if (m) state = state === null ? (m[1] ?? '').trim().slice(0, MAX_INFO) : null;
+      if (state === null) {
+        closedLine = nl;
+        if (window[nl + 1] === '\n') closedPara = nl;
+      }
+      lastLine = nl;
+      lastLineState = state;
+      pos = nl + 1;
+    }
+
+    // Prefer a boundary outside any fence (paragraph first), if in the back half.
+    let cut: number;
+    let cutState: string | null;
+    if (closedPara >= budget * 0.5) {
+      cut = closedPara;
+      cutState = null;
+    } else if (closedLine >= budget * 0.5) {
+      cut = closedLine;
+      cutState = null;
+    } else if (lastLine >= budget * 0.5) {
+      cut = lastLine;
+      cutState = lastLineState;
+    } else {
+      const space = window.slice(0, budget).lastIndexOf(' ');
+      cut = space >= budget * 0.5 ? space : budget;
+      // State after the last complete line before the cut.
+      cutState = lastLine >= 0 && lastLine < cut ? lastLineState : open;
+    }
+    if (cut <= 0) {
+      cut = budget;
+      cutState = lastLine >= 0 && lastLine < cut ? lastLineState : open;
+    }
+
+    const piece = rest.slice(0, cut).trimEnd();
+    chunks.push(prefix + piece + (cutState !== null ? FENCE_CLOSE : ''));
+    // Inside a fence leading spaces are content (padded table cells); only drop newlines.
+    rest = cutState !== null ? rest.slice(cut).replace(/^\n+/, '') : rest.slice(cut).trimStart();
+    open = cutState;
   }
-  if (rest) chunks.push(rest);
   return chunks;
 }
 

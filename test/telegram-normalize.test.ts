@@ -76,6 +76,21 @@ describe('telegram normalize', () => {
     assert.equal(out.link, undefined);
   });
 
+  it('flattens a messageRichMessage instead of flagging it unsupported', () => {
+    const content = {
+      _: 'messageRichMessage',
+      message: {
+        _: 'richMessage',
+        is_rtl: false,
+        is_full: true,
+        blocks: [{ _: 'pageBlockParagraph', text: { _: 'richTextPlain', text: 'rich body' } }],
+      },
+    } as unknown as Td.MessageContent;
+    const out = normalize(message(content), 'Chan', undefined);
+    assert.equal(out.text, 'rich body');
+    assert.equal(out.unsupported, undefined);
+  });
+
   it('never sets a source icon', () => {
     const out = normalize(message({ _: 'messageText', text: text('x') } as Td.MessageContent), 'Chan', undefined);
     assert.equal(out.sourceIconUrl, undefined);

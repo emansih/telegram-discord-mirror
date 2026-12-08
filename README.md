@@ -409,7 +409,7 @@ A few decisions worth knowing:
 pnpm test
 ```
 
-112 checks over rendering and album merging, both normalizers, album-collector
+172 checks over rendering and album merging, both normalizers, album-collector
 timing, filename sanitizing, the SQLite dedup and legacy migration, and the Bluesky
 poll's cold-start and watermark behaviour. The Bluesky normalizer runs against real
 `getAuthorFeed` responses captured in [test/fixtures](test/fixtures), so every embed
@@ -449,7 +449,7 @@ The pieces left out are all small additions, and the schema already accommodates
 - **Edit mirroring** — handle `updateMessageEdited`; `seen_posts` already stores the Discord message id to edit.
 - **Delete mirroring** — handle `updateDeleteMessages`, same lookup.
 - **Telegram backfill** — record the last mirrored message id per channel and fetch newer ones at startup before subscribing. Bound it, or a long outage will flood Discord. Bluesky already works this way via `source_state`.
-- **Formatting** — `formatText()` in [src/telegram/normalize.ts](src/telegram/normalize.ts) returns Telegram's plain text. Entity → Discord-markdown conversion goes there and nowhere else. The Bluesky side deliberately expands *link* facets only, since those carry a URL the text does not.
+- **Formatting** — `formatText()` in [src/telegram/normalize.ts](src/telegram/normalize.ts) returns Telegram's plain text. Entity → Discord-markdown conversion of *inline* formatting goes there. (Telegram rich messages are the exception for block structure — tables, lists, quotes — which [src/telegram/richMessage.ts](src/telegram/richMessage.ts) renders as Discord markdown, without converting inline styling.) The Bluesky side deliberately expands *link* facets only, since those carry a URL the text does not.
 - **Another source** — implement `MirrorSource` and a `MediaFetcher` from [src/types.ts](src/types.ts), add a route variant to `routeSchema`, a `SOURCE_STYLE` entry, and wire it in `main()`. Nothing under `discord/` or `mirror/` should need touching.
 
 ## Troubleshooting

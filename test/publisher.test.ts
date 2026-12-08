@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { render, SOURCE_STYLE } from '../src/discord/publisher.js';
+import { chunk, render, SOURCE_STYLE } from '../src/discord/publisher.js';
 import { mergeAlbum } from '../src/mirror/albums.js';
 import type { DownloadedMedia, MirrorMessage, SkippedMedia, SourceKind } from '../src/types.js';
 
@@ -161,6 +161,89 @@ describe('render', () => {
   it('truncates an over-long author name to Discord’s limit', () => {
     const out = run({ message: message({ sourceTitle: 'z'.repeat(400) }) });
     assert.equal(out[0]!.embeds[0]!.data.author!.name.length, 256);
+  });
+});
+
+describe('chunk (fence-aware)', () => {
+  const FENCE = /^ {0,3}```/;
+  const fenceLines = (s: string): number => s.split('\n').filter((l) => FENCE.test(l)).length;
+  /** Everything except fence marker lines, whitespace-normalised (prose may re-wrap at a space). */
+  const content = (s: string): string =>
+    s
+      .split('\n')
+      .filter((l) => !FENCE.test(l))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const tableFence = (rows: number): string =>
+    ['```', ...Array.from({ length: rows }, (_, i) => `row ${String(i).padStart(4)} | some value here`), '```'].join('\n');
+
+  it('never splits a fence, wherever the table starts after the prose', () => {
+    for (const proseLen of [0, 50, 300, 1000, 2000, 3000, 3900, 4090, 4200]) {
+      const prose = ('word '.repeat(Math.ceil(proseLen / 5))).slice(0, proseLen).trimEnd();
+      const text = `${prose}\n\n${tableFence(150)}\n\ntail text`;
+      const chunks = chunk(text, 4096);
+      for (const c of chunks) {
+        assert.ok(c.length <= 4096, `prose ${proseLen}: chunk of ${c.length}`);
+        assert.equal(fenceLines(c) % 2, 0, `prose ${proseLen}: odd fences in chunk`);
+      }
+      // No content lost or reordered (markers aside).
+      assert.equal(content(chunks.join('\n')), content(text), `prose ${proseLen}`);
+    }
+  });
+
+  it('handles a long body with several fences', () => {
+    const parts = Array.from({ length: 6 }, (_, i) => `para ${i} ${'text '.repeat(150)}\n\n${tableFence(40 + i * 10)}`);
+    const text = parts.join('\n\n');
+    const chunks = chunk(text, 4096);
+    assert.ok(chunks.length > 1);
+    for (const c of chunks) {
+      assert.ok(c.length <= 4096);
+      assert.equal(fenceLines(c) % 2, 0);
+    }
+    assert.equal(content(chunks.join('\n')), content(text));
+  });
+
+  it('reopens a split fence with the same info string', () => {
+    const body = Array.from({ length: 400 }, (_, i) => `let v${i} = ${i};`).join('\n');
+    const chunks = chunk(`\`\`\`ts\n${body}\n\`\`\``, 1000);
+    assert.ok(chunks.length > 1);
+    for (const c of chunks) {
+      assert.ok(c.startsWith('```ts\n'), c.slice(0, 20));
+      assert.ok(c.endsWith('\n```'));
+      assert.ok(c.length <= 1000);
+    }
+  });
+
+  it('prefers a break between fences when one is close', () => {
+    const text = `${tableFence(120)}\n\n${'x '.repeat(900)}`;
+    const chunks = chunk(text, 4096);
+    assert.equal(chunks[0], tableFence(120));
+  });
+
+  it('keeps leading padding inside a split fence', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => `  ${i} | padded`);
+    const chunks = chunk(`\`\`\`\n${rows.join('\n')}\n\`\`\``, 500);
+    assert.ok(chunks.slice(1).every((c) => /^```\n {2}\d/.test(c)));
+  });
+
+  it('is unchanged for text without fences', () => {
+    const text = `${'a '.repeat(3000)}`.trim();
+    const chunks = chunk(text, 4096);
+    assert.ok(chunks.every((c) => c.length <= 4096 && !c.includes('```')));
+    assert.equal(chunks.join(' '), text);
+  });
+
+  it('renders a long rich-message body as balanced embeds', () => {
+    const text = `${'intro '.repeat(100)}\n\n${tableFence(220)}`;
+    const out = run({ message: message({ text }) });
+    for (const m of out) {
+      for (const e of m.embeds) {
+        const d = e.data.description ?? '';
+        assert.ok(d.length <= 4096);
+        assert.equal(fenceLines(d) % 2, 0);
+      }
+    }
   });
 });
 

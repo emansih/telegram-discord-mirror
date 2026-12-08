@@ -1,6 +1,7 @@
 import type * as Td from 'tdlib-types';
 import { looksLikeImage, sanitizeFileName } from '../media.js';
 import type { MirrorMedia, MirrorMessage } from '../types.js';
+import { collectMediaBlocks, richMessageToText } from './richMessage.js';
 
 /**
  * Converts a TDLib message into the library-agnostic `MirrorMessage` the Discord
@@ -52,6 +53,69 @@ function stickerExtension(format: Td.StickerFormat): string {
     default:
       return 'webp';
   }
+}
+
+/**
+ * Turns the photo/video/animation blocks of a rich message (top level, and inside
+ * collage, slideshow or cover blocks) into attachments. A block with no file (e.g.
+ * a null photo) is left out of `extracted` so it keeps its text placeholder.
+ * Attachment count is not capped here: `render()` splits across messages at 10.
+ */
+function richMessageMedia(
+  message: Td.richMessage,
+  messageId: number,
+): { attachments: MirrorMedia[]; extracted: Set<Td.PageBlock> } {
+  const attachments: MirrorMedia[] = [];
+  const extracted = new Set<Td.PageBlock>();
+  const used = new Set<string>();
+  // attachment://<name> must be unique within a message.
+  const unique = (name: string): string => {
+    let candidate = name;
+    for (let n = 2; used.has(candidate); n++) candidate = `${n}_${name}`;
+    used.add(candidate);
+    return candidate;
+  };
+
+  for (const block of collectMediaBlocks(message.blocks ?? [])) {
+    switch (block._) {
+      case 'pageBlockPhoto': {
+        const size = block.photo ? largestPhotoSize(block.photo) : undefined;
+        if (!size) break;
+        attachments.push(
+          media('photo', size.photo, unique(`photo_${messageId}.jpg`), 'image/jpeg'),
+        );
+        extracted.add(block);
+        break;
+      }
+      case 'pageBlockVideo': {
+        if (!block.video) break;
+        attachments.push(
+          media(
+            'video',
+            block.video.video,
+            unique(sanitizeFileName(block.video.file_name, 'mp4', messageId)),
+            block.video.mime_type,
+          ),
+        );
+        extracted.add(block);
+        break;
+      }
+      case 'pageBlockAnimation': {
+        if (!block.animation) break;
+        attachments.push(
+          media(
+            'animation',
+            block.animation.animation,
+            unique(sanitizeFileName(block.animation.file_name, 'gif', messageId)),
+            block.animation.mime_type,
+          ),
+        );
+        extracted.add(block);
+        break;
+      }
+    }
+  }
+  return { attachments, extracted };
 }
 
 interface Extracted {
@@ -172,6 +236,19 @@ function extract(content: Td.MessageContent, messageId: number): Extracted {
       const description = formatText(content.description);
       const body = [`📊 **${question}**`, options, description].filter(Boolean).join('\n');
       return { text: body, media: [] };
+    }
+
+    case 'messageRichMessage': {
+      // Telegram's rich/community editor: a PageBlock tree rather than formattedText.
+      // `is_full === false` means TDLib sent a truncated copy (getFullRichMessage is
+      // not called); mark it so the cut is visible.
+      const { attachments, extracted } = richMessageMedia(content.message, messageId);
+      const body = richMessageToText(content.message, extracted);
+      if (!body && attachments.length === 0) {
+        return { text: '', media: [], unsupported: 'RichMessage' };
+      }
+      const text = body && !content.message.is_full ? `${body}\n…` : body;
+      return { text, media: attachments };
     }
 
     default:

@@ -57,6 +57,7 @@ Each was an explicit owner choice. Re-adding any of them is a regression.
 | **`formatText()` is a stub** | Returns Telegram's plain text. Entity → Discord-markdown conversion was declined; that function is the single place it would go. |
 | **Bluesky reposts are skipped by default** | `includeReposts: false`. The code path exists and is tested; it is off because the owner wanted an announcement feed, not a timeline. |
 | **Bluesky link facets *are* expanded** | Not a contradiction of `formatText()` being a stub. Telegram entities carry *formatting* (cosmetic); Bluesky link facets carry the **real URL**, which the post text only holds in truncated form. The survey found 42 such links in 168 posts — leaving them alone mirrors visibly broken links. Formatting is still not converted. |
+| **Telegram rich-message *structure* is rendered as Discord markdown** | Analogous to the Bluesky link-facet row. A `messageRichMessage` carries *block structure* (headings, lists, quotes, preformatted text, tables), not just inline styling, and tables and lists are unreadable once flattened to bare text. So blocks become bold headers, `•`/numbered/`[ ]` list items, `> ` quotes and fenced code blocks (tables aligned monospace). Inline formatting (bold/italic/etc. *inside* RichText) is still **not** converted and `formatText()` remains a stub. Two narrow exceptions inside fences only: links drop to their text, and strikethrough is overstruck with U+0336 so a corrected value (`25` → `20`) does not read as `25 20`. |
 | **Media is re-uploaded, never hot-linked** | Bluesky hands back CDN URLs that `setImage()` would accept directly, which would be less code and no staging dir. Rejected: a mirror whose images disappear when the upstream post is deleted is not a mirror, and only one image per embed can be referenced by URL. |
 
 ## Architecture
@@ -95,6 +96,7 @@ before Bluesky (`discord/publisher.ts` imported from `telegram/media.ts`;
 7. **`media_album_id` is a string**; `'0'` means not part of an album.
 8. `downloadFile` with `synchronous: true` resolves only once the transfer completes — avoids an `updateFile` state machine. Always bound it with a timeout and `cancelDownloadFile` on expiry.
 9. Chat ids: channels are `-100`-prefixed negatives; bot/user DMs are plain positives. Both are valid routes.
+10. **`messageRichMessage` (TDLib ≥ 1.8.71 types; needs `prebuilt-tdlib` / types `0.1008071.0`)** is Telegram's rich/community editor content. It is *not* `formattedText`: `content.message.blocks` is a `PageBlock` tree (paragraphs, headers, lists, quotes, preformatted, tables, media blocks) of `RichText`. `src/telegram/richMessage.ts` renders it as Discord markdown (structure only; inline formatting is not converted, same as `formatText()`; links outside fences become `[text](url)`). Tables render as a fenced monospace block: header rule row, per-cell alignment, colspan spread across columns, rowspan carried down, widths from `displayWidth()` (CJK/emoji = 2, combining marks/ZWJ = 0, so custom-emoji cells align). Every fenced block is capped at ~3800 chars with a `…(N more rows|lines)` line *inside* the fence (re-applied after quote prefixing); rows wider than 100 chars fall back to unfenced `a | b` lines with leading markdown escaped; literal ``` in cell text is neutralised. The publisher's `chunk()` is fence-aware (a split inside a fence closes and reopens it), so a long body never leaves a dangling fence. `normalize()` extracts top-level and collage/slideshow/cover photo, video and animation blocks as ordinary tdlib attachments (the block's placeholder is dropped, its caption kept); blocks with no file keep a `[photo]` placeholder. If `is_full` is false TDLib sent a truncated copy: `getFullRichMessage` is **not** called, a `…` line is appended instead. Empty result → `unsupported: 'RichMessage'`. `test/fixtures/rich-messages.ts` holds trimmed captures of two real posts (RGNNticker/9174, IUENG/7485); the other tests use synthetic fixtures. Don't fetch posts over TDLib from a script while the mirror runs: a second session risks `AUTH_KEY_DUPLICATED` against the production login.
 
 ## Bluesky / atproto traps
 
@@ -156,12 +158,14 @@ before Bluesky (`discord/publisher.ts` imported from `telegram/media.ts`;
 They used to be throwaway scratchpad `.mjs` files and kept evaporating; they were
 promoted when Bluesky landed because the seam refactor needed regression cover.
 
-`node:test` + `node:assert`, no framework dependency. 112 checks:
+`node:test` + `node:assert`, no framework dependency. 172 checks:
 
 | File | Covers |
 |---|---|
-| `test/publisher.test.ts` | Embed rendering, Discord's 4096/6000/10/10 limits, per-source accent and platform naming, the no-footer rule, `mergeAlbum` |
+| `test/publisher.test.ts` | Embed rendering, Discord's 4096/6000/10/10 limits, per-source accent and platform naming, the no-footer rule, `mergeAlbum`, fence-aware `chunk()` (no chunk ever has an odd fence count) |
 | `test/telegram-normalize.test.ts` | TDLib shapes → `MirrorMessage`, the `'0'` → absent `albumId` translation |
+| `test/telegram-richmessage.test.ts` | `messageRichMessage` flattening: nested RichText + links, tables (alignment, colspan/rowspan, null cells, fence neutralising, row cap, wide-row fallback), lists/quotes/preformatted, unknown blocks, empty → `unsupported`, `is_full: false`, display width, strikethrough, fence caps inside containers. Synthetic fixtures built from the 1.8.71 types |
+| `test/telegram-richmessage-real.test.ts` | The two real captured rich posts end to end: normalize → text structure, alignment with emoji cells, photo extraction, `render()` yields one message with balanced fences |
 | `test/bluesky-normalize.test.ts` | Every embed branch against **real captured `getAuthorFeed` responses**, plus `applyLinkFacets` byte handling |
 | `test/bluesky-poll.test.ts` | Cold-start seeding, watermark advance, paging, `MAX_PAGES` truncation, repost filtering, `prime()` partial failure |
 | `test/albums.test.ts` | `AlbumCollector` debounce timing and keying |
